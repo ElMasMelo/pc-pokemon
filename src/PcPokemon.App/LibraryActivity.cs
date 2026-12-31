@@ -1,0 +1,455 @@
+using Android.App;
+using Android.Content;
+using Android.Content.PM;
+using Android.Graphics;
+using Android.OS;
+using Android.Provider;
+using Android.Views;
+using PcPokemon.Engine;
+using PKHeX.Core;
+
+namespace PcPokemon.App;
+
+[Activity(MainLauncher = true, Exported = true, LaunchMode = LaunchMode.SingleTop, ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.SmallestScreenSize | ConfigChanges.ScreenLayout)]
+public class LibraryActivity : Activity
+{
+    private const int LinkRequest = 1, CoverRequest = 2;
+
+    private FrameLayout _root = null!;
+    private GridView _grid = null!;
+    private LinearLayout _filters = null!;
+    private TextView _status = null!;
+    private Button _bank = null!;
+    private readonly CardAdapter _adapter = new();
+    private CancellationTokenSource? _scan;
+    private string? _console;
+    private GameEntry? _tradeSource;
+    private GameVersion _coverTarget;
+    private Release? _offered;
+
+    protected override void OnCreate(Bundle? state)
+    {
+        base.OnCreate(state);
+        _root = new FrameLayout(this) { Background = new CaseDrawable(Casing.App) };
+        var column = new LinearLayout(this) { Orientation = Orientation.Vertical };
+
+        var bar = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        bar.SetGravity(GravityFlags.CenterVertical);
+        bar.SetPadding(Ui.Dp(16), Ui.Dp(8), Ui.Dp(8), Ui.Dp(4));
+        bar.AddView(Ui.Text(this, "PC Pokémon", 28, Color.White, Ui.Pixel), Ui.Size(0, Ui.Wrap, 1));
+        ImageButton sound = null!;
+        sound = Ui.Icon(this, Sfx.Muted ? Resource.Drawable.ic_mute : Resource.Drawable.ic_sound, "Activar o silenciar sonidos", () =>
+        {
+            Sfx.Muted = !Sfx.Muted;
+            sound.SetImageResource(Sfx.Muted ? Resource.Drawable.ic_mute : Resource.Drawable.ic_sound);
+            Sfx.Play("select");
+        });
+        bar.AddView(sound, Ui.Size(Ui.Dp(48), Ui.Dp(48)));
+        bar.AddView(Ui.Icon(this, Resource.Drawable.ic_link, "Conectar carpeta de un emulador", LinkEmulator), Ui.Size(Ui.Dp(48), Ui.Dp(48)));
+        bar.AddView(Ui.Icon(this, Resource.Drawable.ic_restore, "Copias de seguridad", ShowBackups), Ui.Size(Ui.Dp(48), Ui.Dp(48)));
+        bar.AddView(Ui.Icon(this, Resource.Drawable.ic_refresh, "Buscar juegos de nuevo", Scan), Ui.Size(Ui.Dp(48), Ui.Dp(48)));
+        column.AddView(bar, Ui.Size(Ui.Match, Ui.Wrap));
+
+        _status = Ui.Text(this, "", 16, Color.White);
+        _status.SetPadding(Ui.Dp(16), 0, Ui.Dp(16), Ui.Dp(8));
+        _status.AccessibilityLiveRegion = AccessibilityLiveRegion.Polite;
+        column.AddView(_status, Ui.Size(Ui.Match, Ui.Wrap));
+
+        _bank = Ui.Button(this, "Banco Pokémon", Casing.Bank.Case, Color.White, () => Open(null, null, true));
+        var bankSize = Ui.Size(Ui.Match, Ui.Dp(56));
+        bankSize.SetMargins(Ui.Dp(16), 0, Ui.Dp(16), Ui.Dp(10));
+        column.AddView(_bank, bankSize);
+
+        _filters = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        _filters.SetPadding(Ui.Dp(12), 0, Ui.Dp(12), Ui.Dp(8));
+        var scroller = new HorizontalScrollView(this) { HorizontalScrollBarEnabled = false };
+        scroller.AddView(_filters);
+        column.AddView(scroller, Ui.Size(Ui.Match, Ui.Wrap));
+
+        _grid = new GridView(this) { Adapter = _adapter, StretchMode = StretchMode.StretchColumnWidth };
+        _grid.SetNumColumns(-1); // auto_fit
+        _grid.SetColumnWidth(Ui.Dp(156));
+        _grid.SetHorizontalSpacing(Ui.Dp(12));
+        _grid.SetVerticalSpacing(Ui.Dp(12));
+        _grid.SetPadding(Ui.Dp(16), Ui.Dp(4), Ui.Dp(16), Ui.Dp(24));
+        _grid.SetClipToPadding(false);
+        _grid.SetSelector(Android.Resource.Color.Transparent);
+        _grid.ItemClick += (_, e) => Pick(_adapter.Items[e.Position]);
+        _grid.ItemLongClick += (_, e) => ShowOptions(_adapter.Items[e.Position]);
+        column.AddView(_grid, Ui.Size(Ui.Match, 0, 1));
+
+        _root.AddView(column, new FrameLayout.LayoutParams(Ui.Match, Ui.Match));
+        SetContentView(_root);
+        Ui.FitSystemBars(_root, this);
+        if (OperatingSystem.IsAndroidVersionAtLeast(33))
+            OnBackInvokedDispatcher.RegisterOnBackInvokedCallback(0, new BackCallback(this));
+    }
+
+    private sealed class BackCallback(LibraryActivity owner) : Java.Lang.Object, Android.Window.IOnBackInvokedCallback
+    {
+        public void OnBackInvoked() => owner.GoBack();
+    }
+
+    [Obsolete("Android 12 y anteriores")]
+    public override void OnBackPressed() => GoBack();
+
+    private void GoBack()
+    {
+        if (Dialogs.Close(_root))
+            return;
+        if (_tradeSource is null)
+        {
+            Finish();
+            return;
+        }
+        _tradeSource = null;
+        Refresh();
+    }
+
+    protected override void OnResume()
+    {
+        base.OnResume();
+        Refresh();
+        if (_offered is { } release && PackageManager!.CanRequestPackageInstalls())
+        {
+            _offered = null;
+            OfferUpdate(release);
+        }
+        if (Scanner.HasStorageAccess() || ContentResolver!.PersistedUriPermissions.Count != 0)
+            Scan();
+        else if (_root.FindViewWithTag("dialog") is null)
+            _root.Post(AskForAccess);
+    }
+
+    protected override void OnPause()
+    {
+        _scan?.Cancel();
+        base.OnPause();
+    }
+
+    private void AskForAccess() => Dialogs.Show(_root,
+        "Para encontrar tus juegos y partidas, la app necesita permiso para leer y escribir archivos en el teléfono. Tus partidas no salen de él; solo se descargan las portadas.",
+        ("Ahora no", null), ("Dar permiso", RequestAccess));
+
+    private void RequestAccess()
+    {
+        if (!OperatingSystem.IsAndroidVersionAtLeast(30))
+        {
+            RequestPermissions([Android.Manifest.Permission.WriteExternalStorage], 0);
+            return;
+        }
+        try { StartActivity(new Intent(Settings.ActionManageAppAllFilesAccessPermission, Android.Net.Uri.Parse("package:" + PackageName))); }
+        catch (ActivityNotFoundException) { StartActivity(new Intent(Settings.ActionManageAllFilesAccessPermission)); }
+    }
+
+    private async void Scan()
+    {
+        _scan?.Cancel();
+        var scan = _scan = new CancellationTokenSource();
+        _status.Text = "Buscando juegos…";
+        string? error = null;
+        try { await Task.Run(() => Scanner.Scan(scan.Token)); }
+        catch (Exception ex) { error = ex.Message; }
+        if (scan.IsCancellationRequested || IsDestroyed)
+            return;
+        Refresh();
+        if (error is not null)
+            _status.Text = $"No se pudo completar la búsqueda: {error}";
+        if (_root.FindViewWithTag("dialog") is null && await Updater.CheckAsync() is { } release && !IsDestroyed && _root.FindViewWithTag("dialog") is null)
+            OfferUpdate(release);
+    }
+
+    private void OfferUpdate(Release release) => Dialogs.Show(_root,
+        $"Hay una versión nueva: {release.Version}. Tienes la {Updater.Installed}.\n{(release.Notes.Length > 400 ? release.Notes[..400] + "…" : release.Notes)}",
+        ("Ahora no", null), ("Actualizar", () => Update(release)));
+
+    private async void Update(Release release)
+    {
+        if (!Updater.CanInstall(this))
+        {
+            _offered = release; // se vuelve a ofrecer al regresar de los ajustes
+            return;
+        }
+        try { await Updater.InstallAsync(release, z => _status.Text = $"Descargando la versión {release.Version}: {z} %"); }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.IO.IOException or Java.Lang.Exception)
+        {
+            Dialogs.Show(_root, $"No se pudo actualizar: {ex.Message}", ("Entendido", null));
+        }
+        Refresh();
+    }
+
+    private void Refresh()
+    {
+        var games = Scanner.Library;
+        if (_tradeSource is { } source)
+            _status.Text = $"{source.Info.Title}: elige el otro juego para intercambiar.";
+        else if (games.Count == 0)
+            _status.Text = Scanner.HasStorageAccess() ? "No hay juegos de Pokémon a la vista. Si tu emulador guarda en su propia carpeta, conéctala con el botón de arriba." : "";
+        else
+            _status.Text = games.Count(z => z.Save is not null) is 1 ? "1 partida lista" : $"{games.Count(z => z.Save is not null)} partidas listas";
+
+        _bank.Visibility = _tradeSource is null ? ViewStates.Visible : ViewStates.Gone;
+
+        var consoles = GameCatalog.Consoles.Where(z => games.Any(g => g.Info.Console == z)).ToList();
+        if (_console is not null && !consoles.Contains(_console))
+            _console = null;
+        _filters.RemoveAllViews();
+        if (consoles.Count > 1)
+        {
+            foreach (var name in consoles.Prepend(null))
+            {
+                bool on = name == _console;
+                var chip = Ui.Button(this, name ?? "Todos", on ? Ui.Hand : Casing.App.Dark, on ? Ui.Ink : Color.White, () => { _console = name; Refresh(); });
+                chip.Selected = on;
+                var p = Ui.Size(Ui.Wrap, Ui.Dp(48));
+                p.RightMargin = Ui.Dp(8);
+                _filters.AddView(chip, p);
+            }
+        }
+        _adapter.Items = [.. games.Where(z => (_console is null || z.Info.Console == _console) && (_tradeSource is null || (z.Save is not null && z.Save != _tradeSource.Save)))];
+        _adapter.NotifyDataSetChanged();
+    }
+
+    private void Pick(GameEntry game)
+    {
+        if (_tradeSource is { } source)
+        {
+            _tradeSource = null;
+            Open(source, game);
+            return;
+        }
+        Sfx.Play("select");
+        var options = new List<(string, Action?)> { ("Cancelar", null) };
+        var text = game.Title;
+        if (game.Save is null)
+        {
+            text += game.Problem is not null ? "\nEs una versión modificada: puedes jugarla, pero su PC no se puede abrir."
+                : "\nNo encontré su partida. Si ya guardaste en el juego, conecta la carpeta de tu emulador con el botón de los corchetes.";
+        }
+        else
+        {
+            if (game.Problem is { } problem)
+            {
+                text += $"\n{problem}";
+            }
+            else
+            {
+                options.Add(("Mover al banco o traer", () => Open(game, null, true)));
+                options.Add(("Intercambiar con otro juego", () => { _tradeSource = game; _console = null; Refresh(); }));
+            }
+            options.Add(("Abrir PC", () => Open(game, null)));
+        }
+        if (game.Rom is not null)
+            options.Add((Launcher.GetChosen(game) is { } emulator ? $"Jugar en {emulator.Name}" : "Jugar", () => Play(game)));
+        Dialogs.Show(_root, text, [.. options]);
+    }
+
+    private void Open(GameEntry? first, GameEntry? second, bool bank = false)
+    {
+        if (bank && !Scanner.HasStorageAccess())
+        {
+            AskForAccess(); // el banco vive en Documentos para sobrevivir si se desinstala la app
+            return;
+        }
+        if (second?.Problem is { } problem)
+        {
+            Dialogs.Show(_root, $"{second.Info.Title}\n{problem}", ("Entendido", null));
+            Refresh();
+            return;
+        }
+        PcActivity.WithBank = bank;
+        PcActivity.Games = [.. new[] { first, second }.OfType<GameEntry>()];
+        StartActivity(new Intent(this, typeof(PcActivity)));
+    }
+
+    private void LinkEmulator() => Dialogs.Show(_root,
+        "Algunos emuladores, como Dolphin o Eden, guardan en una carpeta protegida. En la siguiente pantalla abre el menú lateral, elige el emulador y pulsa «Usar esta carpeta». Solo hace falta una vez.",
+        ("Cancelar", null), ("Elegir carpeta", () => StartActivityForResult(new Intent(Intent.ActionOpenDocumentTree)
+            .AddFlags(ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantWriteUriPermission | ActivityFlags.GrantPersistableUriPermission), LinkRequest)));
+
+    private void ShowOptions(GameEntry game)
+    {
+        var options = new List<(string, Action?)> { ("Cancelar", null), ("Cambiar portada", () => ChooseCover(game)) };
+        if (game.Rom is not null)
+            options.Add(("Cambiar emulador", () => ChooseEmulator(game)));
+        Dialogs.Show(_root, game.Title, [.. options]);
+    }
+
+    private void Play(GameEntry game)
+    {
+        if (Launcher.GetChosen(game) is not { } emulator)
+            ChooseEmulator(game);
+        else if (!Launcher.Launch(this, game, emulator))
+            Toast.MakeText(this, $"{emulator.Name} no dejó abrir el juego directamente: elígelo en su lista.", ToastLength.Long)!.Show();
+    }
+
+    private void ChooseEmulator(GameEntry game)
+    {
+        var installed = Launcher.GetInstalled(game.Info.Console);
+        if (installed.Count == 0)
+        {
+            Dialogs.Show(_root, $"No encontré ningún emulador de {game.Info.Console} compatible en el teléfono.", ("Entendido", null));
+            return;
+        }
+        var list = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        list.AddView(Ui.Text(this, $"¿Con qué emulador juegas a {game.Title}?", 19, Ui.Ink, Ui.Pixel));
+        var hint = Ui.Text(this, "Se recordará. Para cambiarlo, mantén pulsado el juego en la biblioteca.", 15, Ui.InkSoft);
+        hint.SetPadding(0, Ui.Dp(4), 0, Ui.Dp(4));
+        list.AddView(hint);
+        foreach (var emulator in installed)
+        {
+            var button = Ui.Button(this, emulator.Name, Casing.App.Case, Color.White, () =>
+            {
+                Dialogs.Close(_root);
+                Launcher.Choose(game, emulator);
+                Play(game);
+            });
+            button.SetCompoundDrawables(GetIcon(emulator.Package), null, null, null);
+            var p = Ui.Size(Ui.Match, Ui.Dp(56));
+            p.TopMargin = Ui.Dp(8);
+            list.AddView(button, p);
+        }
+        Dialogs.Show(_root, list, ("Cancelar", null));
+    }
+
+    private Android.Graphics.Drawables.Drawable GetIcon(string package)
+    {
+        var icon = PackageManager!.GetApplicationIcon(package);
+        icon.SetBounds(0, 0, Ui.Dp(36), Ui.Dp(36));
+        return icon;
+    }
+
+    private void ChooseCover(GameEntry game)
+    {
+        _coverTarget = game.Version;
+        var options = new List<(string, Action?)> { ("Cancelar", null) };
+        if (System.IO.File.Exists(Art.CustomCoverPath(game.Version)))
+            options.Add(("Quitar la mía", () => { System.IO.File.Delete(Art.CustomCoverPath(game.Version)); Art.ForgetCover(game.Version); Refresh(); }));
+        options.Add(("Elegir imagen", () => StartActivityForResult(new Intent(Intent.ActionOpenDocument).AddCategory(Intent.CategoryOpenable)!.SetType("image/*"), CoverRequest)));
+        Dialogs.Show(_root, $"Portada de {game.Info.Title}", [.. options]);
+    }
+
+    protected override void OnActivityResult(int request, Result result, Intent? data)
+    {
+        base.OnActivityResult(request, result, data);
+        if (result != Result.Ok || data?.Data is not { } uri)
+            return;
+        if (request == LinkRequest)
+        {
+            ContentResolver!.TakePersistableUriPermission(uri, data.Flags & (ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantWriteUriPermission));
+            return; // OnResume vuelve a buscar
+        }
+        try
+        {
+            using var input = ContentResolver!.OpenInputStream(uri)!;
+            using (var output = System.IO.File.Create(Art.CustomCoverPath(_coverTarget)))
+                input.CopyTo(output);
+            Art.ForgetCover(_coverTarget);
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or Java.Lang.Exception)
+        {
+            Toast.MakeText(this, "No se pudo leer esa imagen.", ToastLength.Long)!.Show();
+        }
+    }
+
+    private void ShowBackups()
+    {
+        var items = Backups.List();
+        if (items.Count == 0)
+        {
+            Dialogs.Show(_root, "Aún no hay copias. Se guarda una de cada partida antes de cada intercambio.", ("Entendido", null));
+            return;
+        }
+        var list = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        list.AddView(Ui.Text(this, "¿Qué partida quieres recuperar?", 19, Ui.Ink, Ui.Pixel));
+        foreach (var (label, path, target) in items.Take(40))
+        {
+            var row = Ui.Text(this, label, 16, Ui.Ink);
+            row.SetPadding(Ui.Dp(8), Ui.Dp(10), Ui.Dp(8), Ui.Dp(10));
+            row.Background = Ui.Pressable(new Android.Graphics.Drawables.ColorDrawable(Color.Transparent));
+            row.Click += (_, _) =>
+            {
+                Dialogs.Close(_root);
+                Dialogs.Show(_root, $"{label}\nLa partida actual volverá a como estaba en ese momento. ¿Recuperarla?", ("No", null), ("Sí, recuperar", () => Restore(path, label.Split('\n')[0], target)));
+            };
+            list.AddView(row, Ui.Size(Ui.Match, Ui.Wrap));
+        }
+        Dialogs.Show(_root, list, ("Cerrar", null));
+    }
+
+    private async void Restore(string path, string title, GameFile target)
+    {
+        string message = "Partida recuperada.";
+        try { await Task.Run(() => Backups.Restore(path, title, target)); }
+        catch (Exception ex) { message = $"No se pudo recuperar: {ex.Message}"; }
+        Dialogs.Show(_root, message, ("Entendido", null));
+        Scan();
+    }
+
+    private sealed class CardAdapter : BaseAdapter<GameEntry>
+    {
+        public IReadOnlyList<GameEntry> Items = [];
+        public override int Count => Items.Count;
+        public override GameEntry this[int position] => Items[position];
+        public override long GetItemId(int position) => position;
+
+        public override View GetView(int position, View? convert, ViewGroup? parent)
+        {
+            var card = convert as GameCard ?? new GameCard(parent!.Context!);
+            card.Bind(Items[position]);
+            return card;
+        }
+    }
+}
+
+/// <summary>Tarjeta con forma de etiqueta de cartucho: el color es el de la edición.</summary>
+public sealed class GameCard : LinearLayout
+{
+    private readonly ImageView _cover;
+    private readonly TextView _title, _detail;
+    private GameEntry? _game;
+
+    public GameCard(Context context) : base(context)
+    {
+        Orientation = Orientation.Vertical;
+        SetPadding(Ui.Dp(8), Ui.Dp(8), Ui.Dp(8), Ui.Dp(10));
+        _cover = new ImageView(context);
+        _cover.SetScaleType(ImageView.ScaleType.FitCenter);
+        AddView(_cover, Ui.Size(Ui.Match, Ui.Dp(150)));
+        _title = Ui.Text(context, "", 18, Color.White, Ui.Pixel);
+        _title.SetMinLines(2);
+        _title.SetMaxLines(2);
+        _title.SetPadding(Ui.Dp(2), Ui.Dp(6), 0, 0);
+        AddView(_title, Ui.Size(Ui.Match, Ui.Wrap));
+        _detail = Ui.Text(context, "", 14, Color.White);
+        _detail.SetMinLines(2);
+        _detail.SetMaxLines(2);
+        _detail.Ellipsize = Android.Text.TextUtils.TruncateAt.End;
+        _detail.SetPadding(Ui.Dp(2), Ui.Dp(2), 0, 0);
+        AddView(_detail, Ui.Size(Ui.Match, Ui.Wrap));
+    }
+
+    public async void Bind(GameEntry game)
+    {
+        _game = game;
+        var color = new Color(unchecked((int)game.Info.Color));
+        // Se oscurece hasta que el texto blanco se lea bien sobre cualquier edición.
+        while (0.2126 * color.R + 0.7152 * color.G + 0.0722 * color.B > 95)
+            color = new Color(color.R * 9 / 10, color.G * 9 / 10, color.B * 9 / 10);
+        Background = Ui.Pressable(new Window(color, new Color(color.R / 3, color.G / 3, color.B / 3)));
+        Alpha = game.Save is null ? 0.6f : 1;
+        _title.Text = game.Title;
+        var trainer = game.PlayTime.Length == 0 ? game.Trainer : $"{game.Trainer}, {game.PlayTime} h";
+        _detail.Text = game.Save is null ? game.Problem is null ? "Sin partida todavía" : "ROM modificada: solo para jugar" : trainer.Length == 0 ? $"{game.Info.Console}\n{game.Emulator}" : $"{trainer}\n{game.Emulator}";
+        ContentDescription = $"{_title.Text}. {_detail.Text}";
+
+        if (Art.CachedCover(game.Version) is not { } cover)
+        {
+            var mascot = Art.Sprite((ushort)game.Info.Mascot, 0, 0, 0, game.Version.Context, false);
+            _cover.SetImageDrawable(Ui.Sharp(mascot));
+            cover = await Art.CoverAsync(game.Info);
+        }
+        if (cover is not null && _game == game)
+            _cover.SetImageBitmap(cover);
+    }
+}

@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>28</SupportedOSPlatformVersion>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>PcPokemon.App</RootNamespace>
+    <ApplicationId>com.pcpokemon.app</ApplicationId>
+    <ApplicationVersion>5</ApplicationVersion>
+    <ApplicationDisplayVersion>1.1</ApplicationDisplayVersion>
+    <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
+    <AndroidPackageFormat>apk</AndroidPackageFormat>
+    <!-- El recorte de Release lo apaga y el índice del escáner lo usa. -->
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
+  </PropertyGroup>
+  <!-- firma/ no va en git. Sin esa clave no se puede actualizar la app instalada. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release' and Exists('../../firma/clave.keystore')">
+    <AndroidKeyStore>true</AndroidKeyStore>
+    <AndroidSigningKeyStore>$(MSBuildThisFileDirectory)../../firma/clave.keystore</AndroidSigningKeyStore>
+    <AndroidSigningKeyAlias>pcpokemon</AndroidSigningKeyAlias>
+    <AndroidSigningStorePass>file:$(MSBuildThisFileDirectory)../../firma/clave.txt</AndroidSigningStorePass>
+    <AndroidSigningKeyPass>file:$(MSBuildThisFileDirectory)../../firma/clave.txt</AndroidSigningKeyPass>
+  </PropertyGroup>
+  <ItemGroup><ProjectReference Include="../PcPokemon.Engine/PcPokemon.Engine.csproj" /></ItemGroup>
+</Project>

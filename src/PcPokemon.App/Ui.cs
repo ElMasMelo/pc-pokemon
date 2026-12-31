@@ -1,0 +1,210 @@
+using Android.Content;
+using Android.Graphics;
+using Android.Graphics.Drawables;
+using Android.Views;
+using PKHeX.Core;
+
+namespace PcPokemon.App;
+
+/// <summary>Carcasa del PC: cada generación tiene la suya, para distinguir de un vistazo las dos máquinas conectadas.</summary>
+public sealed record Casing(Color Case, Color Dark)
+{
+    public static readonly Casing App = new(Color.ParseColor("#24606A"), Color.ParseColor("#173F47"));
+
+    public static readonly Casing Bank = new(Color.ParseColor("#4A3C8C"), Color.ParseColor("#2A2054"));
+
+    public static Casing Of(SaveFile sav) => sav.Generation switch
+    {
+        1 => new(Color.ParseColor("#5E6470"), Color.ParseColor("#343842")), // gris Game Boy
+        2 => new(Color.ParseColor("#5C4A8C"), Color.ParseColor("#352A56")), // morado Game Boy Color
+        3 => new(Color.ParseColor("#24706C"), Color.ParseColor("#134442")), // turquesa del PC de Hoenn
+        4 => new(Color.ParseColor("#2F5E96"), Color.ParseColor("#1A3859")),
+        5 => new(Color.ParseColor("#44474F"), Color.ParseColor("#24262C")),
+        6 => new(Color.ParseColor("#1F6E9C"), Color.ParseColor("#10425F")),
+        7 => new(Color.ParseColor("#A3501C"), Color.ParseColor("#61300F")),
+        8 => new(Color.ParseColor("#8C2F62"), Color.ParseColor("#541A3A")),
+        _ => new(Color.ParseColor("#9C2C30"), Color.ParseColor("#5E181B")),
+    };
+}
+
+public static class Ui
+{
+    public static readonly Color Paper = Color.ParseColor("#F8F8F0"), Ink = Color.ParseColor("#303848"), InkSoft = Color.ParseColor("#5A6274"),
+        Hand = Color.ParseColor("#F8B830"), Valid = Color.ParseColor("#38C070"), Alert = Color.ParseColor("#B02C28"), Male = Color.ParseColor("#2860B8"), Female = Color.ParseColor("#C03058");
+
+    private static readonly float Density = Application.Context.Resources!.DisplayMetrics!.Density;
+    public static int Dp(float value) => (int)(value * Density + 0.5f);
+
+    /// <summary>Pixel: títulos y voz del juego. Body: todo lo que hay que leer con calma.</summary>
+    public static readonly Typeface Pixel = Typeface.CreateFromAsset(Application.Context.Assets, "font/pixelify.ttf")!,
+        Body = Typeface.CreateFromAsset(Application.Context.Assets, "font/atk.ttf")!, BodyBold = Typeface.CreateFromAsset(Application.Context.Assets, "font/atkb.ttf")!;
+
+    public static TextView Text(Context context, string text, float sp, Color color, Typeface? face = null)
+    {
+        var view = new TextView(context) { Text = text, Typeface = face ?? Body };
+        view.SetTextSize(Android.Util.ComplexUnitType.Sp, sp);
+        view.SetTextColor(color);
+        return view;
+    }
+
+    public static Button Button(Context context, string text, Color fill, Color color, Action click)
+    {
+        var view = new Button(context) { Text = text, Typeface = Pixel, StateListAnimator = null };
+        view.SetAllCaps(false);
+        view.SetTextSize(Android.Util.ComplexUnitType.Sp, 17);
+        view.SetTextColor(color);
+        view.SetMinHeight(Dp(48));
+        view.SetPadding(Dp(16), 0, Dp(16), 0);
+        view.Background = Pressable(new Window(fill, Ink));
+        view.Click += (_, _) => click();
+        return view;
+    }
+
+    public static ImageButton Icon(Context context, int drawable, string label, Action click)
+    {
+        var view = new ImageButton(context) { ContentDescription = label, TooltipText = label };
+        view.SetImageResource(drawable);
+        view.Background = Pressable(new ColorDrawable(Color.Transparent));
+        view.Click += (_, _) => click();
+        return view;
+    }
+
+    /// <summary>Imagen de píxeles sin suavizar al ampliarla.</summary>
+    public static Drawable Sharp(Bitmap? bitmap)
+    {
+        var drawable = new BitmapDrawable(Application.Context.Resources, bitmap);
+        drawable.SetFilterBitmap(false);
+        return drawable;
+    }
+
+    public static Drawable Pressable(Drawable content) => new RippleDrawable(Android.Content.Res.ColorStateList.ValueOf(new Color(255, 200, 60, 110))!, content, new ColorDrawable(Color.White));
+
+    public static LinearLayout.LayoutParams Size(int width, int height, float weight = 0, int margin = 0)
+    {
+        var p = new LinearLayout.LayoutParams(width, height, weight);
+        p.SetMargins(margin, margin, margin, margin);
+        return p;
+    }
+
+    public const int Match = ViewGroup.LayoutParams.MatchParent, Wrap = ViewGroup.LayoutParams.WrapContent;
+
+    /// <summary>Deja libres la barra de estado, la de gestos y la muesca.</summary>
+    public static void FitSystemBars(View view, Android.App.Activity activity)
+    {
+        if (OperatingSystem.IsAndroidVersionAtLeast(30))
+            activity.Window!.SetDecorFitsSystemWindows(false);
+        activity.Window!.SetStatusBarColor(Color.Transparent);
+        activity.Window.SetNavigationBarColor(Color.Transparent);
+        view.SetOnApplyWindowInsetsListener(new InsetPadding());
+    }
+
+    private sealed class InsetPadding : Java.Lang.Object, View.IOnApplyWindowInsetsListener
+    {
+        public WindowInsets OnApplyWindowInsets(View v, WindowInsets insets)
+        {
+            if (OperatingSystem.IsAndroidVersionAtLeast(30))
+            {
+                var i = insets.GetInsets(WindowInsets.Type.SystemBars() | WindowInsets.Type.DisplayCutout());
+                v.SetPadding(i.Left, i.Top, i.Right, i.Bottom);
+            }
+            return insets;
+        }
+    }
+}
+
+/// <summary>Cuadro de texto del juego: doble marco con las esquinas escalonadas en píxeles.</summary>
+public sealed class Window(Color fill, Color border) : Drawable
+{
+    private readonly Paint _paint = new();
+    private readonly int _px = Ui.Dp(2);
+
+    public override void Draw(Canvas canvas)
+    {
+        var b = Bounds;
+        Step(canvas, b, 0, border);
+        Step(canvas, b, _px, Lighten(border));
+        Step(canvas, b, _px * 2, fill);
+    }
+
+    private void Step(Canvas canvas, Rect b, int inset, Color color)
+    {
+        _paint.Color = color;
+        canvas.DrawRect(b.Left + inset + _px, b.Top + inset, b.Right - inset - _px, b.Bottom - inset, _paint);
+        canvas.DrawRect(b.Left + inset, b.Top + inset + _px, b.Right - inset, b.Bottom - inset - _px, _paint);
+    }
+
+    private static Color Lighten(Color c) => new((c.R + 255) / 2, (c.G + 255) / 2, (c.B + 255) / 2);
+
+    public override void SetAlpha(int alpha) => _paint.Alpha = alpha;
+    public override void SetColorFilter(ColorFilter? filter) => _paint.SetColorFilter(filter);
+    public override int Opacity => (int)Format.Translucent;
+}
+
+/// <summary>Trama diagonal de la carcasa, como el fondo del Sistema de Almacenamiento.</summary>
+public sealed class CaseDrawable(Casing theme) : Drawable
+{
+    private readonly Paint _paint = new() { Color = theme.Dark, Alpha = 60 };
+
+    public override void Draw(Canvas canvas)
+    {
+        canvas.DrawColor(theme.Case);
+        int size = Ui.Dp(16), dot = Ui.Dp(6);
+        for (int y = 0, row = 0; y < Bounds.Height(); y += size, row++)
+        {
+            for (int x = row % 2 * size; x < Bounds.Width(); x += size * 2)
+                canvas.DrawRect(Bounds.Left + x, Bounds.Top + y, Bounds.Left + x + dot, Bounds.Top + y + dot, _paint);
+        }
+    }
+
+    public override void SetAlpha(int alpha) { }
+    public override void SetColorFilter(ColorFilter? filter) { }
+    public override int Opacity => (int)Format.Opaque;
+}
+
+/// <summary>Capa con el cuadro de mensaje abajo y las respuestas, igual que en el juego.</summary>
+public static class Dialogs
+{
+    public static void Show(FrameLayout root, View content, params (string Text, Action? Action)[] options)
+    {
+        var context = root.Context!;
+        var scrim = new FrameLayout(context) { Clickable = true };
+        scrim.SetBackgroundColor(new Color(0, 0, 0, 130));
+        var panel = new LinearLayout(context) { Orientation = Orientation.Vertical, Background = new Window(Ui.Paper, Ui.Ink), Clickable = true };
+        panel.SetPadding(Ui.Dp(18), Ui.Dp(16), Ui.Dp(18), Ui.Dp(14));
+        var scroll = new ScrollView(context);
+        scroll.AddView(content);
+        panel.AddView(scroll, new LinearLayout.LayoutParams(Ui.Match, Ui.Wrap, 1));
+        bool stacked = options.Length > 2; // tres respuestas no caben en una fila
+        var row = new LinearLayout(context) { Orientation = stacked ? Orientation.Vertical : Orientation.Horizontal };
+        row.SetGravity(GravityFlags.End);
+        foreach (var (text, action) in stacked ? options.AsEnumerable().Reverse() : options)
+        {
+            bool main = action is not null;
+            var button = Ui.Button(context, text, main ? Casing.App.Case : Ui.Paper, main ? Color.White : Ui.Ink, () => { Close(root); action?.Invoke(); });
+            var p = Ui.Size(stacked ? Ui.Match : Ui.Wrap, Ui.Dp(48));
+            p.SetMargins(stacked ? 0 : Ui.Dp(10), Ui.Dp(stacked ? 8 : 12), 0, 0);
+            row.AddView(button, p);
+        }
+        panel.AddView(row, Ui.Size(Ui.Match, Ui.Wrap));
+        var position = new FrameLayout.LayoutParams(Math.Min(root.Width - Ui.Dp(16), Ui.Dp(560)), Ui.Wrap, GravityFlags.Bottom | GravityFlags.CenterHorizontal) { BottomMargin = Ui.Dp(8), TopMargin = Ui.Dp(8) };
+        scrim.AddView(panel, position);
+        scrim.Tag = "dialog";
+        scrim.Click += (_, _) => { if (options.Length < 2) Close(root); };
+        scrim.Alpha = 0;
+        scrim.Animate()!.Alpha(1)!.SetDuration(140)!.Start();
+        root.AddView(scrim, new FrameLayout.LayoutParams(Ui.Match, Ui.Match));
+        panel.RequestFocus();
+    }
+
+    public static void Show(FrameLayout root, string message, params (string Text, Action? Action)[] options)
+        => Show(root, Ui.Text(root.Context!, message, 19, Ui.Ink, Ui.Pixel), options);
+
+    /// <returns>false si no había ningún cuadro abierto.</returns>
+    public static bool Close(FrameLayout root)
+    {
+        if (root.FindViewWithTag("dialog") is not { } view)
+            return false;
+        root.RemoveView(view);
+        return true;
+    }
+}
