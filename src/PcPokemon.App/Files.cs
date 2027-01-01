@@ -7,7 +7,8 @@ namespace PcPokemon.App;
 
 /// <param name="Path">Ruta legible; en documentos incluye las carpetas por las que se llegó.</param>
 /// <param name="Document">URI del documento, o null si es un archivo normal.</param>
-public sealed record GameFile(string Path, string Name, long Size, long Modified, string? Document) : ISaveSource
+/// <param name="Parent">Identificador de la carpeta del documento.</param>
+public sealed record GameFile(string Path, string Name, long Size, long Modified, string? Document, string? Parent = null) : ISaveSource
 {
     public Stream OpenRead() => Document is null
         ? File.OpenRead(Path)
@@ -60,95 +61,85 @@ public static class FileWalker
             foreach (var item in items)
             {
                 if (item is FileInfo file)
-                    yield return new GameFile(file.FullName, file.Name, file.Length, file.LastWriteTimeUtc.Ticks, null);
+                    yield return Describe(file);
                 else if (dir.Depth < MaxDepth && !IsSkipped(item, dir.Depth))
                     pending.Push((item.FullName, dir.Depth + 1));
             }
         }
     }
 
+    private static GameFile Describe(FileInfo file) => new(file.FullName, file.Name, file.Length, file.LastWriteTimeUtc.Ticks, null);
+
+    /// <summary>Solo los archivos que están junto a este, sin entrar en subcarpetas.</summary>
+    public static IEnumerable<GameFile> ListSiblings(GameFile file)
+    {
+        try
+        {
+            return file.Document is null ? [.. new DirectoryInfo(Path.GetDirectoryName(file.Path)!).EnumerateFiles().Select(Describe)]
+                : ListDocuments(Uri.Parse(file.Document)!, file.Parent!, Path.GetDirectoryName(file.Path)!).Files;
+        }
+        catch (Exception ex) when (ex is Java.Lang.Exception or IOException or UnauthorizedAccessException) { return []; }
+    }
+
     private static bool IsSkipped(FileSystemInfo dir, int depth) => dir.Name.StartsWith('.')
-        || (depth == 0 && dir.Name is "Android" or "DCIM") || dir.FullName == Path.GetDirectoryName(Backups.Folder);
+        || (depth == 0 && dir.Name is "Android" or "DCIM") || dir.FullName == Vault.Folder;
 
     public static IEnumerable<GameFile> WalkTree(Uri tree, CancellationToken token)
     {
-        var resolver = Application.Context.ContentResolver!;
-        string[] columns = ["document_id", "_display_name", "mime_type", "_size", "last_modified"];
         var pending = new Stack<(string Id, string Path, int Depth)>();
         pending.Push((DocumentsContract.GetTreeDocumentId(tree)!, "/" + tree.Authority, 0));
         while (pending.TryPop(out var dir) && !token.IsCancellationRequested)
         {
-            var found = new List<GameFile>();
-            try
-            {
-                using var cursor = resolver.Query(DocumentsContract.BuildChildDocumentsUriUsingTree(tree, dir.Id)!, columns, null, null, null);
-                while (cursor?.MoveToNext() == true)
-                {
-                    string id = cursor.GetString(0)!, name = cursor.GetString(1) ?? "", path = $"{dir.Path}/{name}";
-                    if (cursor.GetString(2) != DocumentsContract.Document.MimeTypeDir)
-                        found.Add(new GameFile(path, name, cursor.GetLong(3), cursor.GetLong(4), DocumentsContract.BuildDocumentUriUsingTree(tree, id)!.ToString()));
-                    else if (dir.Depth < MaxDepth)
-                        pending.Push((id, path, dir.Depth + 1));
-                }
-            }
+            List<GameFile> files;
+            List<(string Id, string Path)> folders;
+            try { (files, folders) = ListDocuments(tree, dir.Id, dir.Path); }
             catch (Exception ex) when (ex is Java.Lang.Exception or IOException) { continue; } // carpeta retirada por el emulador
-            foreach (var file in found)
+            foreach (var folder in folders.Where(_ => dir.Depth < MaxDepth))
+                pending.Push((folder.Id, folder.Path, dir.Depth + 1));
+            foreach (var file in files)
                 yield return file;
         }
     }
+
+    private static (List<GameFile> Files, List<(string Id, string Path)> Folders) ListDocuments(Uri tree, string parent, string parentPath)
+    {
+        var files = new List<GameFile>();
+        var folders = new List<(string, string)>();
+        string[] columns = ["document_id", "_display_name", "mime_type", "_size", "last_modified"];
+        using var cursor = Application.Context.ContentResolver!.Query(DocumentsContract.BuildChildDocumentsUriUsingTree(tree, parent)!, columns, null, null, null);
+        while (cursor?.MoveToNext() == true)
+        {
+            string id = cursor.GetString(0)!, name = cursor.GetString(1) ?? "", path = $"{parentPath}/{name}";
+            if (cursor.GetString(2) == DocumentsContract.Document.MimeTypeDir)
+                folders.Add((id, path));
+            else
+                files.Add(new GameFile(path, name, cursor.GetLong(3), cursor.GetLong(4), DocumentsContract.BuildDocumentUriUsingTree(tree, id)!.ToString(), parent));
+        }
+        return (files, folders);
+    }
 }
 
-public static class Backups
+/// <summary>Lo que la app guarda en Documentos para que sobreviva si se desinstala.</summary>
+public static class Vault
 {
-    public static readonly string Folder = Path.Combine(Android.OS.Environment.GetExternalStoragePublicDirectory(Android.OS.Environment.DirectoryDocuments)!.AbsolutePath, "PcPokemon", "Backups");
+    public static readonly string Folder = Path.Combine(Android.OS.Environment.GetExternalStoragePublicDirectory(Android.OS.Environment.DirectoryDocuments)!.AbsolutePath, "PcPokemon");
+    public static readonly History History = new(Path.Combine(Folder, "Backups"));
 
-    /// <summary>Junto a cada copia se anota de dónde salió, para poder devolverla a su sitio.</summary>
-    public static void Save(GameFile file, string title, byte[] data)
+    public static SavedFile Describe(GameFile file, string title) => new(title, file.Path, file.Name, file.Document, "");
+    public static GameFile Open(SavedFile file) => new(file.Path, file.Name, 0, 0, file.Document);
+
+    public static Bank OpenBank()
     {
-        Directory.CreateDirectory(Folder);
-        var name = Path.Combine(Folder, $"{DateTime.Now:yyyy-MM-dd HH-mm-ss-fff} {string.Concat(title.Split(Path.GetInvalidFileNameChars()))}");
-        File.WriteAllBytes(name + ".bak", data);
-        File.WriteAllLines(name + ".txt", [title, file.Path, file.Name, file.Document ?? ""]);
-        if (new FileInfo(name + ".bak").Length != data.Length)
-            throw new IOException("La copia de seguridad quedó incompleta.");
-    }
-
-    /// <summary>Copias que se conservan de cada partida: la anterior al último cambio y una más por si el fallo se nota tarde.</summary>
-    private const int Keep = 2;
-
-    /// <summary>Se llama solo cuando el cambio ya se escribió y se comprobó.</summary>
-    public static void Prune(GameFile file)
-    {
-        foreach (var old in List().Where(z => z.Target.Path == file.Path && z.Target.Document == file.Document).Skip(Keep))
+        var folder = Path.Combine(Folder, "Banco");
+        if (Prefs.Get("bank-key") is { } key)
         {
-            File.Delete(old.BackupPath);
-            File.Delete(Path.ChangeExtension(old.BackupPath, ".txt"));
+            Bank.Key = Convert.FromBase64String(key);
+            return Bank.Open(folder);
         }
-    }
-
-    public static IReadOnlyList<(string Label, string BackupPath, GameFile Target)> List()
-    {
-        if (!Directory.Exists(Folder))
-            return [];
-        var result = new List<(string, string, GameFile)>();
-        foreach (var path in Directory.GetFiles(Folder, "*.bak").OrderDescending())
-        {
-            var note = Path.ChangeExtension(path, ".txt");
-            if (!File.Exists(note) || File.ReadAllLines(note) is not { Length: >= 4 } lines)
-                continue;
-            var date = File.GetLastWriteTime(path);
-            result.Add(($"{lines[0]}\n{date:d MMM yyyy, HH:mm}", path, new GameFile(lines[1], lines[2], 0, 0, lines[3].Length == 0 ? null : lines[3])));
-        }
-        return result;
-    }
-
-    public static void Restore(string backupPath, string title, GameFile target)
-    {
-        var data = File.ReadAllBytes(backupPath);
-        Save(target, title, target.Read()); // lo que hay ahora también se puede recuperar
-        target.Write(data);
-        if (!target.Read().AsSpan().SequenceEqual(data))
-            throw new IOException("La partida no se escribió completa.");
-        Prune(target);
+        // Al actualizar desde una versión sin sello, lo que ya había en el banco es de confianza.
+        var info = Application.Context.PackageManager!.GetPackageInfo(Application.Context.PackageName!, 0)!;
+        var bank = Bank.Open(folder, adopt: info.FirstInstallTime != info.LastUpdateTime);
+        Prefs.Set("bank-key", Convert.ToBase64String(Bank.Key));
+        return bank;
     }
 }

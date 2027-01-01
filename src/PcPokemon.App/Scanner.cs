@@ -22,51 +22,114 @@ public static class Scanner
     /// <summary>Resultado de examinar un archivo; se guarda para no releerlo si no cambió.</summary>
     private sealed record Seen(long Size, long Modified, GameVersion? Version, bool IsSave, string Trainer, string PlayTime, string? Problem, bool OtherGame);
 
-    private static readonly string CachePath = Path.Combine(Application.Context.CacheDir!.AbsolutePath, "scan-v1.json");
+    private sealed record Item(GameFile File, Seen Info)
+    {
+        public bool IsGame => Info.Version is not null;
+    }
+
+    /// <param name="Access">Permisos con los que se hizo la búsqueda: si cambian, hay sitios nuevos donde mirar.</param>
+    private sealed record Index(string Access, List<Item> Items);
+
+    private static readonly string IndexPath = Path.Combine(Application.Context.FilesDir!.AbsolutePath, "biblioteca-v2.json");
     private static readonly HashSet<string> SaveExtensions = new(StringComparer.OrdinalIgnoreCase) { ".sav", ".srm", ".dsv", ".fla", ".sra", ".flash", ".gci", ".raw", ".gcs" };
     private static readonly HashSet<string> SaveNames = new(StringComparer.OrdinalIgnoreCase) { "main", "savedata.bin", "pbrsavedata" };
 
-    public static void Scan(CancellationToken token)
-    {
-        var old = LoadCache();
-        var now = new Dictionary<string, Seen>();
-        var saves = new List<(GameFile File, Seen Info)>();
-        var roms = new List<(GameFile File, Seen Info)>();
+    /// <summary>Ya se leyó la última biblioteca, aunque estuviera vacía.</summary>
+    public static bool Ready { get; private set; }
 
+    /// <summary>La última biblioteca encontrada, sin tocar el almacenamiento.</summary>
+    public static void LoadLast()
+    {
+        if (Library.Count == 0 && LoadIndex() is { } index)
+            Library = Match(index.Items);
+        Ready = true;
+    }
+
+    /// <summary>La próxima búsqueda será completa: un juego sin partida puede estrenarla en una carpeta que no conocemos.</summary>
+    public static void RequestFull() => Prefs.Set("scan-full", "1");
+
+    /// <summary>
+    /// Revisa las carpetas donde ya había juegos. Solo recorre todo el almacenamiento si falta alguno,
+    /// si cambiaron los permisos o si se pide.
+    /// </summary>
+    /// <param name="searching">Se llama si hace falta la búsqueda completa.</param>
+    public static void Scan(bool full, Action searching, CancellationToken token)
+    {
+        var access = $"{HasStorageAccess()};{string.Join(";", Application.Context.ContentResolver!.PersistedUriPermissions.Select(z => z.Uri!.ToString()).Order(StringComparer.Ordinal))}";
+        var index = LoadIndex();
+        List<Item>? items = null;
+        if (!full && Prefs.Get("scan-full") is null && index is not null && index.Access == access)
+            items = CheckKnown(index.Items, token);
+        if (items is null && !token.IsCancellationRequested)
+        {
+            searching();
+            items = Inspect(WalkAll(token), index?.Items ?? []);
+            if (!token.IsCancellationRequested)
+                Prefs.Set("scan-full", null);
+        }
+        if (items is null || token.IsCancellationRequested)
+            return;
+        Library = Match(items);
+        if (index is null || index.Access != access || !index.Items.ToHashSet().SetEquals(items))
+            File.WriteAllText(IndexPath, JsonSerializer.Serialize(new Index(access, items)));
+    }
+
+    private static IEnumerable<GameFile> WalkAll(CancellationToken token)
+    {
         IEnumerable<GameFile> files = HasStorageAccess() ? FileWalker.WalkStorage(token) : [];
         foreach (var permission in Application.Context.ContentResolver!.PersistedUriPermissions)
             files = files.Concat(FileWalker.WalkTree(permission.Uri!, token));
+        return files;
+    }
 
+    /// <returns>null si falta algún juego y hay que buscar en todas partes.</returns>
+    private static List<Item>? CheckKnown(List<Item> known, CancellationToken token)
+    {
+        var folders = known.Where(z => z.IsGame).DistinctBy(z => FolderOf(z.File)).ToList();
+        if (folders.Count == 0)
+            return null;
+        var files = new List<GameFile>();
+        foreach (var item in folders)
+        {
+            if (token.IsCancellationRequested)
+                return null;
+            files.AddRange(FileWalker.ListSiblings(item.File));
+        }
+        var found = files.Select(KeyOf).ToHashSet();
+        if (known.Exists(z => z.IsGame && !found.Contains(KeyOf(z.File))))
+            return null;
+        var visited = folders.Select(z => FolderOf(z.File)).ToHashSet();
+        return [.. Inspect(files, known), .. known.Where(z => !visited.Contains(FolderOf(z.File)))];
+    }
+
+    private static string KeyOf(GameFile file) => file.Document ?? file.Path;
+    private static string FolderOf(GameFile file) => $"{(file.Document is null ? "" : Android.Net.Uri.Parse(file.Document)!.Authority)}{Path.GetDirectoryName(file.Path)}";
+
+    /// <summary>Solo se abren los archivos nuevos o que cambiaron.</summary>
+    private static List<Item> Inspect(IEnumerable<GameFile> files, List<Item> known)
+    {
+        var old = known.DistinctBy(z => KeyOf(z.File)).ToDictionary(z => KeyOf(z.File));
+        var result = new List<Item>();
         foreach (var file in files)
         {
             var ext = Path.GetExtension(file.Name);
             bool isSave = (SaveExtensions.Contains(ext) || SaveNames.Contains(file.Name)) && SaveBytes.IsSizePlausible(file.Size);
             if (!isSave && !RomIdentifier.Extensions.Contains(ext))
                 continue;
-            var key = file.Document ?? file.Path;
-            if (!old.TryGetValue(key, out var seen) || seen.Size != file.Size || seen.Modified != file.Modified)
-                seen = isSave ? InspectSave(file) : InspectRom(file);
-            now[key] = seen;
-            if (seen.IsSave && seen.Version is not null)
-                saves.Add((file, seen));
-            else if (!seen.IsSave && (seen.Version is not null || seen.OtherGame))
-                roms.Add((file, seen));
+            var seen = old.TryGetValue(KeyOf(file), out var item) && item.Info.Size == file.Size && item.Info.Modified == file.Modified ? item.Info : isSave ? InspectSave(file) : InspectRom(file);
+            result.Add(new(file, seen));
         }
-        if (token.IsCancellationRequested)
-            return;
-
-        Library = Match(saves, roms);
-        File.WriteAllText(CachePath, JsonSerializer.Serialize(now));
+        return result;
     }
 
     public static bool HasStorageAccess() => OperatingSystem.IsAndroidVersionAtLeast(30)
         ? Android.OS.Environment.IsExternalStorageManager
         : Application.Context.CheckSelfPermission(Android.Manifest.Permission.WriteExternalStorage) == Android.Content.PM.Permission.Granted;
 
-    private static Dictionary<string, Seen> LoadCache()
+    private static Index? LoadIndex()
     {
-        try { return JsonSerializer.Deserialize<Dictionary<string, Seen>>(File.ReadAllText(CachePath)) ?? []; }
-        catch (Exception ex) when (ex is IOException or JsonException) { return []; }
+        try { return JsonSerializer.Deserialize<Index>(File.ReadAllText(IndexPath)); }
+        catch (Exception ex) when (ex is IOException or JsonException) { return null; }
     }
 
     private static Seen InspectSave(GameFile file)
@@ -95,8 +158,10 @@ public static class Scanner
         catch (Exception) { return none; }
     }
 
-    private static List<GameEntry> Match(List<(GameFile File, Seen Info)> saves, List<(GameFile File, Seen Info)> roms)
+    private static List<GameEntry> Match(List<Item> items)
     {
+        var saves = items.Where(z => z.Info.IsSave && z.IsGame).Select(z => (z.File, z.Info)).ToList();
+        var roms = items.Where(z => !z.Info.IsSave && (z.IsGame || z.Info.OtherGame)).Select(z => (z.File, z.Info)).ToList();
         // Un archivo suelto se abre en más emuladores que uno comprimido.
         roms = [.. roms.OrderBy(z => z.File.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))];
         var byName = roms.ToLookup(z => BaseName(z.File.Name), StringComparer.OrdinalIgnoreCase);

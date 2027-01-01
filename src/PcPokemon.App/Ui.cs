@@ -104,7 +104,7 @@ public static class Ui
         {
             if (OperatingSystem.IsAndroidVersionAtLeast(30))
             {
-                var i = insets.GetInsets(WindowInsets.Type.SystemBars() | WindowInsets.Type.DisplayCutout());
+                var i = insets.GetInsets(WindowInsets.Type.SystemBars() | WindowInsets.Type.DisplayCutout() | WindowInsets.Type.Ime());
                 v.SetPadding(i.Left, i.Top, i.Right, i.Bottom);
             }
             return insets;

@@ -19,11 +19,14 @@ public class LibraryActivity : Activity
     private GridView _grid = null!;
     private LinearLayout _filters = null!;
     private TextView _status = null!;
-    private Button _bank = null!;
+    private LinearLayout _tools = null!;
     private readonly CardAdapter _adapter = new();
     private CancellationTokenSource? _scan;
     private string? _console;
     private GameEntry? _tradeSource;
+    private Slot? _tradeSlot;
+    /// <summary>Pokémon elegido en «Mis Pokémon» para intercambiar.</summary>
+    public static Found? TradeFrom { get; set; }
     private GameVersion _coverTarget;
     private Release? _offered;
 
@@ -46,8 +49,8 @@ public class LibraryActivity : Activity
         });
         bar.AddView(sound, Ui.Size(Ui.Dp(48), Ui.Dp(48)));
         bar.AddView(Ui.Icon(this, Resource.Drawable.ic_link, "Conectar carpeta de un emulador", LinkEmulator), Ui.Size(Ui.Dp(48), Ui.Dp(48)));
-        bar.AddView(Ui.Icon(this, Resource.Drawable.ic_restore, "Copias de seguridad", ShowBackups), Ui.Size(Ui.Dp(48), Ui.Dp(48)));
-        bar.AddView(Ui.Icon(this, Resource.Drawable.ic_refresh, "Buscar juegos de nuevo", Scan), Ui.Size(Ui.Dp(48), Ui.Dp(48)));
+        bar.AddView(Ui.Icon(this, Resource.Drawable.ic_restore, "Deshacer cambios", ShowHistory), Ui.Size(Ui.Dp(48), Ui.Dp(48)));
+        bar.AddView(Ui.Icon(this, Resource.Drawable.ic_refresh, "Buscar juegos en todo el teléfono", () => Scan(true)), Ui.Size(Ui.Dp(48), Ui.Dp(48)));
         column.AddView(bar, Ui.Size(Ui.Match, Ui.Wrap));
 
         _status = Ui.Text(this, "", 16, Color.White);
@@ -55,10 +58,14 @@ public class LibraryActivity : Activity
         _status.AccessibilityLiveRegion = AccessibilityLiveRegion.Polite;
         column.AddView(_status, Ui.Size(Ui.Match, Ui.Wrap));
 
-        _bank = Ui.Button(this, "Banco Pokémon", Casing.Bank.Case, Color.White, () => Open(null, null, true));
+        _tools = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        _tools.AddView(Ui.Button(this, "Banco Pokémon", Casing.Bank.Case, Color.White, () => Open(null, null, true)), Ui.Size(0, Ui.Match, 1));
+        var mine = Ui.Size(0, Ui.Match, 1);
+        mine.LeftMargin = Ui.Dp(10);
+        _tools.AddView(Ui.Button(this, "Mis Pokémon", Casing.Bank.Case, Color.White, () => StartActivity(new Intent(this, typeof(MineActivity)))), mine);
         var bankSize = Ui.Size(Ui.Match, Ui.Dp(56));
         bankSize.SetMargins(Ui.Dp(16), 0, Ui.Dp(16), Ui.Dp(10));
-        column.AddView(_bank, bankSize);
+        column.AddView(_tools, bankSize);
 
         _filters = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         _filters.SetPadding(Ui.Dp(12), 0, Ui.Dp(12), Ui.Dp(8));
@@ -109,6 +116,11 @@ public class LibraryActivity : Activity
     protected override void OnResume()
     {
         base.OnResume();
+        if (TradeFrom is { } found)
+        {
+            (_tradeSource, _tradeSlot, _console) = (found.Game, found.Slot, null);
+            TradeFrom = null;
+        }
         Refresh();
         if (_offered is { } release && PackageManager!.CanRequestPackageInstalls())
         {
@@ -142,13 +154,27 @@ public class LibraryActivity : Activity
         catch (ActivityNotFoundException) { StartActivity(new Intent(Settings.ActionManageAllFilesAccessPermission)); }
     }
 
-    private async void Scan()
+    /// <param name="full">Buscar en todo el almacenamiento, no solo donde ya había juegos.</param>
+    private async void Scan(bool full = false)
     {
         _scan?.Cancel();
         var scan = _scan = new CancellationTokenSource();
-        _status.Text = "Buscando juegos…";
         string? error = null;
-        try { await Task.Run(() => Scanner.Scan(scan.Token)); }
+        try
+        {
+            if (Scanner.Library.Count == 0)
+            {
+                await Task.Run(Scanner.LoadLast);
+                if (scan.IsCancellationRequested || IsDestroyed)
+                    return;
+                Refresh();
+            }
+            await Task.Run(() => Scanner.Scan(full, () => RunOnUiThread(() =>
+            {
+                if (!scan.IsCancellationRequested && _tradeSource is null)
+                    _status.Text = "Buscando juegos en todo el teléfono…";
+            }), scan.Token));
+        }
         catch (Exception ex) { error = ex.Message; }
         if (scan.IsCancellationRequested || IsDestroyed)
             return;
@@ -184,11 +210,11 @@ public class LibraryActivity : Activity
         if (_tradeSource is { } source)
             _status.Text = $"{source.Info.Title}: elige el otro juego para intercambiar.";
         else if (games.Count == 0)
-            _status.Text = Scanner.HasStorageAccess() ? "No hay juegos de Pokémon a la vista. Si tu emulador guarda en su propia carpeta, conéctala con el botón de arriba." : "";
+            _status.Text = !Scanner.Ready ? "" : Scanner.HasStorageAccess() ? "No hay juegos de Pokémon a la vista. Si tu emulador guarda en su propia carpeta, conéctala con el botón de arriba." : "";
         else
             _status.Text = games.Count(z => z.Save is not null) is 1 ? "1 partida lista" : $"{games.Count(z => z.Save is not null)} partidas listas";
 
-        _bank.Visibility = _tradeSource is null ? ViewStates.Visible : ViewStates.Gone;
+        _tools.Visibility = _tradeSource is null ? ViewStates.Visible : ViewStates.Gone;
 
         var consoles = GameCatalog.Consoles.Where(z => games.Any(g => g.Info.Console == z)).ToList();
         if (_console is not null && !consoles.Contains(_console))
@@ -215,6 +241,7 @@ public class LibraryActivity : Activity
         if (_tradeSource is { } source)
         {
             _tradeSource = null;
+            PcActivity.StartAt = _tradeSlot;
             Open(source, game);
             return;
         }
@@ -224,7 +251,7 @@ public class LibraryActivity : Activity
         if (game.Save is null)
         {
             text += game.Problem is not null ? "\nEs una versión modificada: puedes jugarla, pero su PC no se puede abrir."
-                : "\nNo encontré su partida. Si ya guardaste en el juego, conecta la carpeta de tu emulador con el botón de los corchetes.";
+                : "\nNo encontré su partida. Si ya guardaste en el juego, pulsa arriba el botón de buscar o conecta la carpeta de tu emulador.";
         }
         else
         {
@@ -235,7 +262,7 @@ public class LibraryActivity : Activity
             else
             {
                 options.Add(("Mover al banco o traer", () => Open(game, null, true)));
-                options.Add(("Intercambiar con otro juego", () => { _tradeSource = game; _console = null; Refresh(); }));
+                options.Add(("Intercambiar con otro juego", () => { (_tradeSource, _tradeSlot, _console) = (game, null, null); Refresh(); }));
             }
             options.Add(("Abrir PC", () => Open(game, null)));
         }
@@ -279,7 +306,12 @@ public class LibraryActivity : Activity
     {
         if (Launcher.GetChosen(game) is not { } emulator)
             ChooseEmulator(game);
-        else if (!Launcher.Launch(this, game, emulator))
+        else if (Launcher.Launch(this, game, emulator))
+        {
+            if (game.Save is null)
+                Scanner.RequestFull();
+        }
+        else
             Toast.MakeText(this, $"{emulator.Name} no dejó abrir el juego directamente: elígelo en su lista.", ToastLength.Long)!.Show();
     }
 
@@ -352,37 +384,49 @@ public class LibraryActivity : Activity
         }
     }
 
-    private void ShowBackups()
+    private void ShowHistory()
     {
-        var items = Backups.List();
-        if (items.Count == 0)
+        var changes = Vault.History.List().Reverse().ToList();
+        if (changes.Count == 0)
         {
-            Dialogs.Show(_root, "Aún no hay copias. Se guarda una de cada partida antes de cada intercambio.", ("Entendido", null));
+            Dialogs.Show(_root, "Aún no hay cambios que deshacer. Se guarda una copia antes de cada traspaso o intercambio.", ("Entendido", null));
             return;
         }
         var list = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        list.AddView(Ui.Text(this, "¿Qué partida quieres recuperar?", 19, Ui.Ink, Ui.Pixel));
-        foreach (var (label, path, target) in items.Take(40))
+        list.AddView(Ui.Text(this, "¿Qué cambio quieres deshacer?", 19, Ui.Ink, Ui.Pixel));
+        foreach (var change in changes)
         {
-            var row = Ui.Text(this, label, 16, Ui.Ink);
+            var row = Ui.Text(this, $"{change.Title}\n{change.Date:d MMM yyyy, HH:mm}", 16, Ui.Ink);
             row.SetPadding(Ui.Dp(8), Ui.Dp(10), Ui.Dp(8), Ui.Dp(10));
             row.Background = Ui.Pressable(new Android.Graphics.Drawables.ColorDrawable(Color.Transparent));
-            row.Click += (_, _) =>
-            {
-                Dialogs.Close(_root);
-                Dialogs.Show(_root, $"{label}\nLa partida actual volverá a como estaba en ese momento. ¿Recuperarla?", ("No", null), ("Sí, recuperar", () => Restore(path, label.Split('\n')[0], target)));
-            };
+            row.Click += (_, _) => { Dialogs.Close(_root); AskUndo(change); };
             list.AddView(row, Ui.Size(Ui.Match, Ui.Wrap));
         }
         Dialogs.Show(_root, list, ("Cerrar", null));
     }
 
-    private async void Restore(string path, string title, GameFile target)
+    private void AskUndo(Change change)
     {
-        string message = "Partida recuperada.";
-        try { await Task.Run(() => Backups.Restore(path, title, target)); }
-        catch (Exception ex) { message = $"No se pudo recuperar: {ex.Message}"; }
-        Dialogs.Show(_root, message, ("Entendido", null));
+        var plan = Vault.History.GetPlan(change);
+        var games = plan.SelectMany(z => z.Files).DistinctBy(z => z.Document ?? z.Path).Select(z => z.Title).ToList();
+        var text = $"{change.Title}\n\n{(games.Count == 1 ? $"{games[0]} volverá" : $"Volverán todos juntos: {string.Join(", ", games)}. Cada uno quedará")} como estaba el {change.Date:d MMM, HH:mm}. Lo que jugaste después se pierde.";
+        if (plan.Count > 1)
+            text += $"\n\nTambién se deshacen {(plan.Count == 2 ? "un cambio posterior" : $"{plan.Count - 1} cambios posteriores")} con esos mismos juegos, para no duplicar ni perder Pokémon.";
+        if (plan.Any(z => z.Legacy))
+            text += "\n\nEs una copia de una versión anterior de la app, que no anotaba el banco: si ese Pokémon pasó por él, podría quedar repetido.";
+        Dialogs.Show(_root, text + "\n\nCierra antes esos juegos en el emulador.", ("No", null), ("Sí, deshacer", () => Undo(change)));
+    }
+
+    private async void Undo(Change change)
+    {
+        _scan?.Cancel();
+        _status.Text = "Deshaciendo… No cierres la app.";
+        string? error;
+        try { error = await Task.Run(() => Vault.History.Undo(change, Vault.Open, Vault.OpenBank())); }
+        catch (Exception ex) { error = ex.Message; }
+        if (IsDestroyed)
+            return;
+        Dialogs.Show(_root, error ?? "Listo: todo volvió a como estaba.", ("Entendido", null));
         Scan();
     }
 

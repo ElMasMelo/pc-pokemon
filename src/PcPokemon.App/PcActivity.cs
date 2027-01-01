@@ -21,11 +21,20 @@ public class PcActivity : Activity
     /// <summary>Abre también el banco: solo, o frente a un juego para traspasar.</summary>
     public static bool WithBank { get; set; }
 
+    /// <summary>Casilla que se enseña al abrir el primer juego; se usa una vez.</summary>
+    public static Slot? StartAt { get; set; }
+
     public FrameLayout Root { get; private set; } = null!;
     private LinearLayout _panes = null!;
     private TextView _message = null!;
     private ScrollView? _info;
     private Button? _tradeButton, _moveButton;
+    private LinearLayout? _normalButtons, _pickButtons;
+    private Button _sendButton = null!;
+    /// <summary>Casillas marcadas para mover juntas; todas del mismo lado.</summary>
+    private readonly HashSet<Slot> _picked = [];
+    private PcPane? _pickedFrom;
+    private bool _picking;
     private readonly List<PcPane> _open = [];
     private bool _trading = !WithBank, _busy;
     private byte[]? _download;
@@ -48,7 +57,7 @@ public class PcActivity : Activity
         var column = new LinearLayout(this) { Orientation = Orientation.Vertical };
         _panes = new LinearLayout(this) { Orientation = GetDirection(Resources!.Configuration!) };
         column.AddView(_panes, Ui.Size(Ui.Match, 0, 1));
-        column.AddView(BuildMessageBar(), Ui.Size(Ui.Match, Ui.Dp(84)));
+        column.AddView(BuildMessageBar(), Ui.Size(Ui.Match, Ui.Dp(Games.Count == 2 || (WithBank && Games.Count == 1) ? 112 : 84)));
         Root.AddView(column, new FrameLayout.LayoutParams(Ui.Match, Ui.Match));
         SetContentView(Root);
         Ui.FitSystemBars(Root, this);
@@ -58,9 +67,11 @@ public class PcActivity : Activity
         Say("Encendiendo el PC…");
         var games = Games;
         bool withBank = WithBank;
+        var start = StartAt;
+        StartAt = null;
         try
         {
-            var (saves, bank) = await Task.Run(() => (games.Select(OpenGame).ToList(), withBank ? Bank.Open(BankFolder) : null));
+            var (saves, bank) = await Task.Run(() => (games.Select(OpenGame).ToList(), withBank ? Vault.OpenBank() : null));
             if (IsDestroyed)
                 return;
             foreach (var (game, save) in games.Zip(saves))
@@ -71,9 +82,13 @@ public class PcActivity : Activity
                 _open.Add(new PcPane(this, null, null, bank));
             foreach (var pane in _open)
                 _panes.AddView(pane, HalfSize(Resources!.Configuration!));
+            if (start is { } place)
+                _open[0].GoTo(place);
             if (TwoPanes)
             {
                 ResetMessage();
+                if (start is { } chosen && _open[0].Slots.FirstOrDefault(z => z.Slot == chosen) is { Pokemon: not null } view)
+                    Hold(_open[0], view);
                 return;
             }
             _info = new ScrollView(this) { Background = new Window(Ui.Paper, Ui.Ink) };
@@ -82,7 +97,10 @@ public class PcActivity : Activity
             if (bank is null)
                 ((View)_message.Parent!).Visibility = ViewStates.Gone;
             ResetMessage();
-            ShowFirst();
+            if (start is { } shown && _open[0].Slots.FirstOrDefault(z => z.Slot == shown) is { Pokemon: not null } slot)
+                ShowInfo(_open[0], slot, false);
+            else
+                ShowFirst();
         }
         catch (Exception ex)
         {
@@ -90,7 +108,7 @@ public class PcActivity : Activity
         }
     }
 
-    private static OpenSave OpenGame(GameEntry game)
+    public static OpenSave OpenGame(GameEntry game)
     {
         var open = OpenSave.Open(game.Save!, game.Save!.Path) ?? throw new InvalidDataException("el archivo ya no contiene una partida válida.");
         // GB y GBA no guardan su edición exacta; la ROM sí.
@@ -147,7 +165,9 @@ public class PcActivity : Activity
     {
         if (_busy || Dialogs.Close(Root))
             return; // nunca salir con una escritura a medias
-        if (_held is not null)
+        if (_picking)
+            SetPicking(false);
+        else if (_held is not null)
             Release();
         else
             Finish();
@@ -177,22 +197,131 @@ public class PcActivity : Activity
                 bar.AddView(button, p);
             }
         }
+        if (Games.Count + (WithBank ? 1 : 0) == 2)
+            AddTwoPaneButtons(bar);
+        return bar;
+    }
+
+    private void AddTwoPaneButtons(LinearLayout bar)
+    {
+        bar.Orientation = Orientation.Vertical;
+        bar.SetPadding(Ui.Dp(10), Ui.Dp(4), Ui.Dp(10), Ui.Dp(6));
+        _message.SetMinHeight(0);
+        _message.SetMaxLines(2);
+        _message.LayoutParameters = Ui.Size(Ui.Match, 0, 1);
+        _normalButtons = new LinearLayout(this);
+        _pickButtons = new LinearLayout(this) { Visibility = ViewStates.Gone };
         if (Games.Count == 2)
         {
             _moveButton = Ui.Button(this, "Traspaso", Ui.Paper, Ui.Ink, () => SetTrading(false));
             _tradeButton = Ui.Button(this, "Intercambio", Ui.Paper, Ui.Ink, () => SetTrading(true));
-            foreach (var button in new[] { _moveButton, _tradeButton })
-            {
-                button.SetTextSize(Android.Util.ComplexUnitType.Sp, 15);
-                button.SetPadding(Ui.Dp(10), 0, Ui.Dp(10), 0);
-                var p = Ui.Size(Ui.Wrap, Ui.Dp(48));
-                p.LeftMargin = Ui.Dp(6);
-                bar.AddView(button, p);
-            }
+            Add(_normalButtons, _moveButton);
+            Add(_normalButtons, _tradeButton);
             PaintMode();
         }
-        return bar;
+        Add(_normalButtons, Ui.Button(this, "Mover varios", Ui.Paper, Ui.Ink, () => SetPicking(true)));
+        Add(_pickButtons, Ui.Button(this, "Cancelar", Ui.Paper, Ui.Ink, () => SetPicking(false)));
+        Add(_pickButtons, Ui.Button(this, "Toda la caja", Ui.Paper, Ui.Ink, PickBox));
+        Add(_pickButtons, _sendButton = Ui.Button(this, "Pasar", Ui.Hand, Ui.Ink, SendPicked));
+        bar.AddView(_normalButtons, Ui.Size(Ui.Match, Ui.Wrap));
+        bar.AddView(_pickButtons, Ui.Size(Ui.Match, Ui.Wrap));
+
+        static void Add(LinearLayout row, Button button)
+        {
+            button.SetTextSize(Android.Util.ComplexUnitType.Sp, 15);
+            button.SetPadding(Ui.Dp(4), 0, Ui.Dp(4), 0);
+            var p = Ui.Size(0, Ui.Dp(48), 1);
+            p.LeftMargin = row.ChildCount == 0 ? 0 : Ui.Dp(6);
+            row.AddView(button, p);
+        }
     }
+
+    // --- Mover varios ---
+
+    private void SetPicking(bool picking)
+    {
+        if (_busy || !TwoPanes)
+            return;
+        _picking = picking;
+        _picked.Clear();
+        _pickedFrom = null;
+        _normalButtons!.Visibility = picking ? ViewStates.Gone : ViewStates.Visible;
+        _pickButtons!.Visibility = picking ? ViewStates.Visible : ViewStates.Gone;
+        Release();
+        if (picking)
+            PaintPicked();
+    }
+
+    private void Pick(PcPane pane, SlotView view)
+    {
+        if (view.Pokemon is null)
+            return;
+        if (_pickedFrom != pane)
+            _picked.Clear(); // solo se mueve en un sentido cada vez
+        _pickedFrom = pane;
+        if (!_picked.Remove(view.Slot))
+            _picked.Add(view.Slot);
+        Sfx.Play("select");
+        PaintPicked();
+    }
+
+    /// <summary>Marca la caja visible, o la desmarca si ya estaba entera.</summary>
+    private void PickBox()
+    {
+        var pane = _pickedFrom ??= _open[0];
+        var slots = pane.Slots.Where(z => !z.Slot.Party && z.Pokemon is not null && !z.Locked).Select(z => z.Slot).ToList();
+        if (slots.All(_picked.Contains))
+            _picked.ExceptWith(slots);
+        else
+            _picked.UnionWith(slots);
+        Sfx.Play("select");
+        PaintPicked();
+    }
+
+    private void PaintPicked()
+    {
+        foreach (var pane in _open)
+        {
+            foreach (var slot in pane.Slots)
+                slot.SetState(pane == _pickedFrom && _picked.Contains(slot.Slot) ? SlotState.Selected : SlotState.Normal);
+        }
+        _sendButton.Enabled = _picked.Count != 0;
+        _sendButton.Alpha = _picked.Count != 0 ? 1 : 0.5f;
+        _sendButton.Text = _picked.Count == 0 ? "Pasar" : $"Pasar {_picked.Count}";
+        Say(_picked.Count == 0 ? $"Toca los que quieras mover. «Toda la caja» marca la de {(_pickedFrom ?? _open[0]).Title}." : $"Irán {(Other(_pickedFrom!).Bank is null ? "a" : "al")} {Other(_pickedFrom!).Title}, a las primeras casillas libres.");
+    }
+
+    private async void SendPicked()
+    {
+        if (_busy || _pickedFrom is not { } source || _picked.Count == 0)
+            return;
+        var target = Other(source);
+        Slot[] slots = [.. _picked];
+        int start = target.BoxStart;
+        _busy = true;
+        Say("Comprobando quiénes pueden pasar…");
+        BatchOutcome? outcome = null;
+        string? error = null;
+        try { outcome = await Task.Run(() => TradeService.MoveMany(source.Open?.Save, source.Bank ?? target.Bank, slots, target.Open?.Save, start)); }
+        catch (Exception ex) { error = $"No se pudo preparar: {ex.Message}"; }
+        _busy = false;
+        if (IsDestroyed)
+            return;
+        PaintPicked();
+        var stay = outcome is null or { Rejected.Count: 0 } ? "" : $"Se quedan donde están:\n{Shorten(outcome.Rejected)}";
+        if (outcome is null || outcome.Moved.Count == 0)
+        {
+            Sfx.Play("error");
+            Dialogs.Show(Root, error ?? stay, ("Entendido", null));
+            return;
+        }
+        int count = outcome.Moved.Count;
+        var question = $"¿Pasar {count} Pokémon {(target.Bank is null ? "a" : "al")} {target.Title}?";
+        List<string> warnings = [.. outcome.Warnings.Count == 0 ? (string[])[] : [Shorten(outcome.Warnings)], .. stay.Length == 0 ? (string[])[] : [stay]];
+        Confirm(question, warnings, source, target, () => Commit(source, target, outcome.Source, outcome.Dest, outcome.Moved, null, [], count == 1 ? "1 Pokémon movido y guardado." : $"{count} Pokémon movidos y guardados."));
+    }
+
+    private static string Shorten(IReadOnlyList<string> lines) => string.Join("\n", lines.Take(6)) + (lines.Count > 6 ? $"\ny {lines.Count - 6} más" : "");
 
     private void SetTrading(bool trading)
     {
@@ -215,7 +344,7 @@ public class PcActivity : Activity
 
     private void Say(string text) => _message.Text = text;
 
-    private void ResetMessage() => Say(!TwoPanes ? _open[0].Bank is { } bank ? bank.Count == 1 ? "1 Pokémon guardado" : $"{bank.Count} Pokémon guardados" : ""
+    private void ResetMessage() => Say(!TwoPanes ? _open[0].Bank is { } bank ? (bank.Count == 1 ? "1 guardado" : $"{bank.Count} guardados") + (bank.ProblemCount == 0 ? "" : $", {bank.ProblemCount} sin verificar") : ""
         : _trading ? "Arrastra un Pokémon sobre otro." : "Arrastra un Pokémon a una casilla vacía.");
 
     // --- Elegir y soltar ---
@@ -224,6 +353,16 @@ public class PcActivity : Activity
     {
         if (_busy)
             return;
+        if (view.Pokemon is null && _held is null && pane.Bank?.GetProblem(view.Slot.Index) is { } problem)
+        {
+            Dialogs.Show(Root, problem, ("Entendido", null));
+            return;
+        }
+        if (_picking)
+        {
+            Pick(pane, view);
+            return;
+        }
         if (!TwoPanes)
         {
             if (view.Pokemon is not null)
@@ -256,7 +395,7 @@ public class PcActivity : Activity
     {
         if (_busy || view.Pokemon is null)
             return false;
-        if (!TwoPanes)
+        if (!TwoPanes || _picking)
         {
             OnTap(pane, view);
             return true;
@@ -332,7 +471,9 @@ public class PcActivity : Activity
 
     public void OnRendered()
     {
-        if (_held is not null && TwoPanes)
+        if (_picking && TwoPanes)
+            PaintPicked();
+        else if (_held is not null && TwoPanes)
             MarkTargets(); // cambió de caja con un Pokémon en la mano
     }
 
@@ -373,7 +514,7 @@ public class PcActivity : Activity
     private static TradeOutcome Prepare(PcPane source, Slot from, PcPane target, Slot to, bool trading)
     {
         if (target.Bank is { } bank)
-            return bank.IsLocked(to.Index) || bank.Get(to.Index) is not null ? new(null, null, "Suéltalo en una casilla vacía del banco.", [], []) : TradeService.Deposit(source.Save, from);
+            return bank.IsLocked(to.Index) || bank.Get(to.Index) is not null ? new(null, null, "Suéltalo en una casilla vacía del banco.", [], []) : TradeService.Deposit(source.Save, from, bank);
         if (source.Bank is not null)
             return TradeService.Withdraw(source.Bank.Get(from.Index)!, target.Save, to);
         return trading ? TradeService.Trade(source.Save, from, target.Save, to) : TradeService.Transfer(source.Save, from, target.Save, to);
@@ -402,13 +543,18 @@ public class PcActivity : Activity
 
         var name = held.Pokemon.IsEgg ? "el huevo" : held.Pokemon.Nickname;
         var question = trading ? $"¿Cambiar a {name} por {view.Pokemon!.Nickname}?" : $"¿Pasar a {name} {(target.Bank is null ? "a" : "al")} {target.Title}?";
-        Sfx.Play("drop");
         var incoming = view.Pokemon;
+        Confirm(question, outcome.Warnings, source, target, () => Commit(source, target, outcome.Source, outcome.Dest, [(held.Slot, slot.Index, held.Pokemon)], incoming, outcome.Evolutions, incoming is null ? "Traspaso hecho y guardado." : "Intercambio hecho y guardado."));
+    }
+
+    private void Confirm(string question, IReadOnlyList<string> notes, PcPane source, PcPane target, Action yes)
+    {
+        Sfx.Play("drop");
         var body = new LinearLayout(this) { Orientation = Orientation.Vertical };
         body.AddView(Ui.Text(this, question, 20, Ui.Ink, Ui.Pixel));
         // M64Plus reanuda solo su autoguardado al abrir un juego, y ese estado es anterior al cambio.
         bool resumes = new[] { source, target }.Any(z => (z.Open?.File as GameFile)?.Path.Contains("/GameData/") == true);
-        string[] warnings = [.. outcome.Warnings, .. resumes ? ["M64Plus: después del cambio abre el juego desde su propia lista con «Iniciar», no con «Reanudar», o se perderá el Pokémon."] : (string[])[]];
+        string[] warnings = [.. notes, .. resumes ? ["M64Plus: después del cambio abre el juego desde su propia lista con «Iniciar», no con «Reanudar», o se perderá el Pokémon."] : (string[])[]];
         foreach (var warning in warnings)
         {
             var line = Ui.Text(this, warning, 16, Ui.Alert, Ui.BodyBold);
@@ -418,10 +564,10 @@ public class PcActivity : Activity
         var note = Ui.Text(this, (WithBank ? "Cierra el juego" : "Cierra los dos juegos") + " en el emulador antes de seguir y, al volver, no cargues un estado guardado anterior: desharía el cambio.", 15, Ui.InkSoft);
         note.SetPadding(0, Ui.Dp(8), 0, 0);
         body.AddView(note);
-        Dialogs.Show(Root, body, ("No", null), ("Sí", () => Commit(source, held.Slot, held.Pokemon, target, slot, incoming, outcome)));
+        Dialogs.Show(Root, body, ("No", null), ("Sí", yes));
     }
 
-    private async void Commit(PcPane source, Slot from, PKM pokemon, PcPane target, Slot to, PKM? incoming, TradeOutcome outcome)
+    private async void Commit(PcPane source, PcPane target, SaveFile? newSource, SaveFile? newTarget, IReadOnlyList<(Slot From, int To, PKM Pokemon)> moved, PKM? incoming, IReadOnlyList<Evolution> evolutions, string done)
     {
         _busy = true;
         Say("Guardando… No cierres la app.");
@@ -432,22 +578,21 @@ public class PcActivity : Activity
         {
             error = await Task.Run(() =>
             {
-                var backups = new Queue<PcPane>(games); // el guardado las pide en este mismo orden
-                void Backup(string _, byte[] data)
-                {
-                    var pane = backups.Dequeue();
-                    Backups.Save((GameFile)pane.Open!.File, pane.Title, data);
-                }
-                var failure = target.Bank is not null ? SaveTransaction.CommitDeposit(source.Open!, outcome.Source!, target.Bank, to.Index, pokemon, Backup)
-                    : source.Bank is not null ? SaveTransaction.CommitWithdraw(source.Bank, from.Index, target.Open!, outcome.Dest!, Backup)
-                    : SaveTransaction.Commit(source.Open!, outcome.Source!, target.Open!, outcome.Dest!, Backup);
+                Change? change = null;
+                var title = incoming is not null ? $"{Name(moved[0].Pokemon)} por {Name(incoming)}: {source.Title} y {target.Title}"
+                    : $"{(moved.Count == 1 ? Name(moved[0].Pokemon) : $"{moved.Count} Pokémon")}: de {source.Title} a {target.Title}";
+                // Las dos copias se guardan juntas: el guardado avisa una vez por partida y basta la primera.
+                void Backup(string _, byte[] data) => change ??= Vault.History.Record(title, [.. games.Select(z => (Vault.Describe((GameFile)z.Open!.File, z.Title), z.Open.Original))],
+                    target.Bank is null ? [] : moved.Select(z => BankItem.Of(z.Pokemon)), source.Bank is null ? [] : moved.Select(z => BankItem.Of(z.Pokemon)));
+                var failure = target.Bank is not null ? SaveTransaction.CommitDeposit(source.Open!, newSource!, target.Bank, [.. moved.Select(z => (z.To, z.Pokemon))], Backup)
+                    : source.Bank is not null ? SaveTransaction.CommitWithdraw(source.Bank, moved.Select(z => z.From.Index), target.Open!, newTarget!, Backup)
+                    : SaveTransaction.Commit(source.Open!, newSource!, target.Open!, newTarget!, Backup);
+                if (failure is null)
+                    Vault.History.Prune();
+                else if (change is not null && games.All(z => z.Open!.File.Read().AsSpan().SequenceEqual(z.Open.Original)))
+                    Vault.History.Delete(change); // no cambió nada: no hay nada que deshacer
                 // Se muestra lo que quedó escrito, no lo que se quería escribir.
                 reloaded = [.. games.Select(z => OpenGame(z.Game!))];
-                if (failure is null)
-                {
-                    foreach (var game in games)
-                        TryPrune((GameFile)game.Open!.File);
-                }
                 return failure;
             });
         }
@@ -460,7 +605,10 @@ public class PcActivity : Activity
         {
             source.Reload(source.Bank is null ? reloaded?[0] ?? source.Open : null);
             target.Reload(target.Bank is null ? reloaded?[^1] ?? target.Open : null);
-            ResetMessage();
+            if (_picking)
+                SetPicking(false);
+            else
+                ResetMessage();
         }
         if (error is not null)
         {
@@ -470,21 +618,21 @@ public class PcActivity : Activity
             return;
         }
         var (start, end) = (GetCenter(source), GetCenter(target));
-        TravelScene.Play(Root, incoming is null ? [(pokemon, pokemon, start, end)] : [(pokemon, pokemon, start, end), (incoming, incoming, end, start)], () =>
+        // Más de seis volando a la vez no se distinguen.
+        var travellers = moved.Take(6).Select((z, i) => (z.Pokemon, z.Pokemon, Spread(start, i), Spread(end, i))).ToList();
+        if (incoming is not null)
+            travellers.Add((incoming, incoming, end, start));
+        PointF Spread(PointF p, int i) => moved.Count == 1 ? p : new PointF(p.X + Ui.Dp((i % 3 - 1) * 84), p.Y + Ui.Dp(i / 3 * 64 - 32));
+        TravelScene.Play(Root, [.. travellers], () =>
         {
             Refresh();
             Sfx.Play("done");
-            Sfx.Cry(incoming ?? pokemon);
-            PlayEvolutions(new Queue<Evolution>(outcome.Evolutions), incoming is null ? "Traspaso hecho y guardado." : "Intercambio hecho y guardado.");
+            Sfx.Cry(incoming ?? moved[0].Pokemon);
+            PlayEvolutions(new Queue<Evolution>(evolutions), done);
         });
     }
 
-    /// <summary>Una copia vieja que no se pudo borrar no convierte en fallo un cambio ya guardado.</summary>
-    private static void TryPrune(GameFile file)
-    {
-        try { Backups.Prune(file); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-    }
+    private static string Name(PKM pk) => pk.IsEgg ? "Huevo" : GameInfo.Strings.Species[pk.Species];
 
     private PointF GetCenter(View pane)
     {
@@ -503,8 +651,6 @@ public class PcActivity : Activity
     }
 
     // --- Banco ---
-
-    private static readonly string BankFolder = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Backups.Folder)!, "Banco");
 
     private View BuildInfo(PcPane pane, PKM pk)
     {

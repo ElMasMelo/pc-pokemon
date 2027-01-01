@@ -140,8 +140,24 @@ public sealed class PcPane : LinearLayout
     {
         if (Bank is not null)
             return $"Banco {box + 1}";
-        var name = Save is IBoxDetailNameRead named ? named.GetBoxName(box) : "";
+        return GetBoxName(Save, box);
+    }
+
+    public static string GetBoxName(SaveFile sav, int box)
+    {
+        var name = sav is IBoxDetailNameRead named ? named.GetBoxName(box) : "";
         return string.IsNullOrWhiteSpace(name) || name == BoxDetailNameExtensions.GetDefaultBoxName(box) ? $"Caja {box + 1}" : name;
+    }
+
+    /// <summary>Primera casilla de la caja que se ve.</summary>
+    public int BoxStart => _box * SlotsPerBox;
+
+    public void GoTo(Slot slot)
+    {
+        if (slot.Party)
+            return; // el equipo siempre está a la vista
+        _box = Math.Clamp(slot.Index / SlotsPerBox, 0, BoxCount - 1);
+        Render();
     }
 
     public void Reload(OpenSave? open)

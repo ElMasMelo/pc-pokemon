@@ -13,6 +13,9 @@ public sealed record TradeOutcome(SaveFile? Source, SaveFile? Dest, string? Erro
     internal static TradeOutcome Fail(string error) => new(null, null, error, [], []);
 }
 
+/// <summary>Resultado de mover varios: las partidas traen ya todos los que sí pudieron pasar.</summary>
+public sealed record BatchOutcome(SaveFile? Source, SaveFile? Dest, IReadOnlyList<(Slot From, int To, PKM Pokemon)> Moved, IReadOnlyList<string> Rejected, IReadOnlyList<string> Warnings);
+
 public static class TradeService
 {
     private const string NoFighters = "El equipo se quedaría sin ningún Pokémon que pueda combatir.";
@@ -35,18 +38,20 @@ public static class TradeService
             return TradeOutcome.Fail(check.Error!);
 
         Passport.Save(Get(source, from), check.Pokemon!);
-        var (a, b) = (source.Clone(), dest.Clone());
+        var (a, b) = (Copy(source), Copy(dest));
         Place(b, to, check.Pokemon!);
         Take(a, from);
         return Finish(source, a, dest, b, check.Warnings, []);
     }
 
     /// <summary>Saca un Pokémon hacia el banco, que lo guarda tal cual. El resultado solo trae la partida de origen.</summary>
-    public static TradeOutcome Deposit(SaveFile source, Slot from)
+    public static TradeOutcome Deposit(SaveFile source, Slot from, Bank bank)
     {
         if ((GetLockError(source, from) ?? TransferRules.GetLeaveError(Get(source, from))) is { } error)
             return TradeOutcome.Fail(error);
-        var a = source.Clone();
+        if (bank.Contains(BankItem.Of(Get(source, from))))
+            return TradeOutcome.Fail(Bank.Repeated);
+        var a = Copy(source);
         Take(a, from);
         return LosesParty(source, a) ? TradeOutcome.Fail(NoFighters) : new(a, null, null, [], []);
     }
@@ -60,9 +65,72 @@ public static class TradeService
         if (!check.Allowed)
             return TradeOutcome.Fail(check.Error!);
         Passport.Save(pk, check.Pokemon!);
-        var b = dest.Clone();
+        var b = Copy(dest);
         Place(b, to, check.Pokemon!);
         return new(null, b, null, check.Warnings, []);
+    }
+
+    /// <summary>Mueve varios de una vez a las primeras casillas libres. Los que no pueden pasar se quedan donde están.</summary>
+    /// <param name="source">null si salen del banco.</param>
+    /// <param name="dest">null si van al banco.</param>
+    /// <param name="start">Casilla desde la que se busca sitio.</param>
+    public static BatchOutcome MoveMany(SaveFile? source, Bank? bank, IEnumerable<Slot> slots, SaveFile? dest, int start)
+    {
+        var moved = new List<(Slot From, int To, PKM Pokemon)>();
+        int before = Count(source), held = Count(dest);
+        List<string> rejected = [], warnings = [];
+        int next = start;
+        // Al sacar uno del equipo los siguientes se corren: se empieza por el final.
+        foreach (var slot in slots.OrderBy(z => z.Party).ThenBy(z => z.Party ? -z.Index : z.Index))
+        {
+            var pk = source is null ? bank!.Get(slot.Index)! : Get(source, slot);
+            int to = dest is null ? bank!.GetFirstFree(next) : FindFree(dest, next);
+            if (to < 0)
+            {
+                rejected.Add($"{Name(pk)}: no queda sitio en las cajas.");
+                continue;
+            }
+            TradeOutcome result;
+            try
+            {
+                result = dest is null ? moved.Exists(z => Bank.AreEqual(z.Pokemon, pk)) ? TradeOutcome.Fail(Bank.Repeated) : Deposit(source!, slot, bank!)
+                    : source is null ? Withdraw(pk, dest, new(false, to)) : Transfer(source, slot, dest, new(false, to));
+            }
+            catch (Exception ex) { result = TradeOutcome.Fail($"PKHeX no pudo convertirlo: {ex.Message}"); }
+            if (!result.Success)
+            {
+                rejected.Add($"{Name(pk)}: {result.Error}");
+                continue;
+            }
+            (source, dest) = (result.Source ?? source, result.Dest ?? dest);
+            warnings.AddRange(result.Warnings.Select(z => $"{Name(pk)}: {z}"));
+            moved.Add((slot, to, pk));
+            next = to + 1;
+        }
+        if ((source is not null && Count(source) != before - moved.Count) || (dest is not null && Count(dest) != held + moved.Count))
+            throw new InvalidDataException("el recuento de Pokémon no coincide, así que no se movió nada.");
+        return new(source, dest, moved, rejected, warnings);
+    }
+
+    /// <summary>En Stadium, Clone pierde lo colocado en las cajas hasta que la partida se escribe.</summary>
+    private static SaveFile Copy(SaveFile sav)
+    {
+        if (sav is SAV_STADIUM)
+            SaveBytes.Serialize(sav);
+        return sav.Clone();
+    }
+
+    private static int Count(SaveFile? sav) => sav is null ? 0 : Collection.Read(sav).Count;
+
+    private static int FindFree(SaveFile sav, int start)
+    {
+        for (int i = 0; i < sav.SlotCount; i++)
+        {
+            var slot = new Slot(false, (start + i) % sav.SlotCount);
+            if (Get(sav, slot).Species == 0 && GetLockError(sav, slot) is null)
+                return slot.Index;
+        }
+        return -1;
     }
 
     private static void Place(SaveFile sav, Slot to, PKM pk)
@@ -102,7 +170,7 @@ public static class TradeService
         Receive(toRight.Pokemon!, right, pkR, evolutions);
         Receive(toLeft.Pokemon!, left, pkL, evolutions);
 
-        var (a, b) = (left.Clone(), right.Clone());
+        var (a, b) = (Copy(left), Copy(right));
         Set(a, leftSlot, toLeft.Pokemon!);
         Set(b, rightSlot, toRight.Pokemon!);
         string[] warnings = [.. toRight.Warnings.Select(z => $"{Name(pkL)}: {z}"), .. toLeft.Warnings.Select(z => $"{Name(pkR)}: {z}")];
@@ -150,7 +218,7 @@ public static class TradeService
         evolutions.Add(new(species, form, pk));
     }
 
-    private static EvolutionMethod? GetTradeEvolution(PKM pk, SaveFile sav, PKM partner)
+    internal static EvolutionMethod? GetTradeEvolution(PKM pk, SaveFile sav, PKM partner)
     {
         if (HasEverstone(pk) && !(pk.Species == (int)Species.Kadabra && pk.Format >= 4))
             return null;

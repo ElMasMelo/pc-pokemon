@@ -70,14 +70,14 @@ public sealed class BankTests : IDisposable
         var (a, file) = Make(GameVersion.E, Species.Haunter, Species.Pidgey);
         var bank = Bank.Open(_folder);
         var pk = a.Save.GetBoxSlotAtIndex(0);
-        var r = TradeService.Deposit(a.Save, new(false, 0));
-        Assert.Null(SaveTransaction.CommitDeposit(a, r.Source!, bank, 4, pk, (_, _) => { }));
+        var r = TradeService.Deposit(a.Save, new(false, 0), bank);
+        Assert.Null(SaveTransaction.CommitDeposit(a, r.Source!, bank, [(4, pk)], (_, _) => { }));
         a = OpenSave.Open(file, "x.srm")!;
         Assert.Equal(0, a.Save.GetBoxSlotAtIndex(0).Species);
         Assert.Equal((ushort)Species.Haunter, Bank.Open(_folder).Get(4)!.Species);
 
         r = TradeService.Withdraw(bank.Get(4)!, a.Save, new(false, 7));
-        Assert.Null(SaveTransaction.CommitWithdraw(bank, 4, a, r.Dest!, (_, _) => { }));
+        Assert.Null(SaveTransaction.CommitWithdraw(bank, [4], a, r.Dest!, (_, _) => { }));
         Assert.Equal((ushort)Species.Haunter, OpenSave.Open(file, "x.srm")!.Save.GetBoxSlotAtIndex(7).Species); // un traspaso no evoluciona
         Assert.Empty(Directory.GetFiles(_folder));
     }
@@ -88,8 +88,8 @@ public sealed class BankTests : IDisposable
         var (a, file) = Make(GameVersion.E, Species.Haunter, Species.Pidgey);
         file.Broken = true;
         var bank = Bank.Open(_folder);
-        var r = TradeService.Deposit(a.Save, new(false, 0));
-        Assert.Contains("quedó como estaba", SaveTransaction.CommitDeposit(a, r.Source!, bank, 0, a.Save.GetBoxSlotAtIndex(0), (_, _) => { }));
+        var r = TradeService.Deposit(a.Save, new(false, 0), bank);
+        Assert.Contains("quedó como estaba", SaveTransaction.CommitDeposit(a, r.Source!, bank, [(0, a.Save.GetBoxSlotAtIndex(0))], (_, _) => { }));
         Assert.Equal(a.Original, file.Data);
         Assert.Empty(Directory.GetFiles(_folder));
     }
@@ -133,6 +133,26 @@ public sealed class BankTests : IDisposable
         Directory.Delete(other, true);
         Assert.Equal(2, result.Added);
         Assert.Empty(result.Rejected);
+    }
+
+    [Fact]
+    public void FolderDoesNotAcceptForeignOrRepeatedFiles()
+    {
+        var (a, _) = Make(GameVersion.E, Species.Haunter); // no es legal
+        var pk = a.Save.GetBoxSlotAtIndex(0);
+        File.WriteAllBytes(Path.Combine(_folder, "0000 Haunter.pk3"), Bank.Serialize(pk));
+        Assert.Contains("no es legal", Bank.Open(_folder).GetProblem(0));
+        Assert.Null(Bank.Open(_folder, adopt: true).GetProblem(0)); // los de versiones anteriores se sellan al actualizar
+        Assert.NotNull(Bank.Open(_folder).Get(0));
+
+        var path = Directory.GetFiles(_folder).Single();
+        File.Copy(path, Path.Combine(_folder, "0005" + Path.GetFileName(path)[4..]));
+        Assert.Contains("copia", Bank.Open(_folder).GetProblem(5));
+
+        var key = Bank.Key;
+        Bank.Key = new byte[32]; // otra instalación
+        try { Assert.Equal(2, Bank.Open(_folder).ProblemCount); }
+        finally { Bank.Key = key; }
     }
 
     [Fact]

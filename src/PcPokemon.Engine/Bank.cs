@@ -10,30 +10,77 @@ public sealed partial class Bank(string folder)
 {
     public const int SlotsPerBox = 30;
 
-    private sealed record Entry(string Path, PKM? Pokemon);
+    private sealed record Entry(string Path, PKM? Pokemon, string? Problem = null)
+    {
+        public BankItem? Item { get; } = Pokemon is null ? null : BankItem.Of(Pokemon); // buscar repetidos no debe serializar todo el banco
+    }
 
     private readonly SortedDictionary<int, Entry> _slots = [];
+
+    public const string Repeated = "Ya hay uno idéntico en el banco.";
+
+    /// <summary>Secreto de esta instalación con el que se sellan los archivos; la app lo guarda en privado.</summary>
+    public static byte[] Key { get; set; } = RandomNumberGenerator.GetBytes(32);
 
     public string Folder => folder;
     public int Count => _slots.Values.Count(z => z.Pokemon is not null);
     /// <summary>Siempre queda al menos una caja vacía al final.</summary>
     public int BoxCount => (_slots.Count == 0 ? 0 : _slots.Keys.Max() / SlotsPerBox + 1) + 1;
 
-    public static Bank Open(string folder)
+    /// <param name="adopt">Sella lo que ya había: solo al actualizar desde una versión que aún no ponía sello.</param>
+    public static Bank Open(string folder, bool adopt = false)
     {
         Directory.CreateDirectory(folder);
         var bank = new Bank(folder);
-        foreach (var path in Directory.GetFiles(folder))
+        foreach (var path in Directory.GetFiles(folder).Order(StringComparer.Ordinal))
         {
             var name = Path.GetFileName(path);
             if (name.EndsWith(".tmp", StringComparison.Ordinal) || name.Length < 5 || !int.TryParse(name.AsSpan(0, 4), out int slot))
                 continue;
             while (bank._slots.ContainsKey(slot)) // dos archivos con el mismo número: ninguno se pierde
                 slot++;
-            bank._slots[slot] = new(path, TryRead(File.ReadAllBytes(path), name));
+            bank._slots[slot] = bank.Inspect(path, slot, adopt);
         }
         return bank;
     }
+
+    /// <summary>Cualquiera puede copiar archivos en la carpeta: sin sello solo vale un Pokémon legal, y nunca uno repetido.</summary>
+    private Entry Inspect(string path, int slot, bool adopt)
+    {
+        if (TryRead(File.ReadAllBytes(path), path) is not { } pk)
+            return new(path, null, "Este archivo está dañado o no es de un Pokémon.");
+        if (Contains(BankItem.Of(pk)))
+            return new(path, null, "Es una copia de otro Pokémon que ya está en el banco.");
+        if (IsSealed(Path.GetFileName(path), pk))
+            return new(path, pk);
+        if (!adopt && !new LegalityAnalysis(pk).Valid)
+            return new(path, null, "No se puede comprobar que saliera de tus juegos: no lo guardó esta instalación de la app y no es legal. El archivo sigue en la carpeta del banco.");
+        var target = Path.Combine(folder, GetFileName(slot, pk));
+        try { File.Move(path, target); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return new(path, pk); } // se intentará la próxima vez
+        return new(target, pk);
+    }
+
+    private static string GetFileName(int slot, PKM pk) => $"{slot:0000} {GetExportName(pk)}";
+
+    internal static bool AreEqual(PKM a, PKM b) => BankItem.Of(a).Same(BankItem.Of(b));
+    internal bool Contains(BankItem item) => Find(item) >= 0;
+
+    /// <returns>Casilla donde está, o -1.</returns>
+    internal int Find(BankItem item)
+    {
+        foreach (var (slot, entry) in _slots)
+        {
+            if (entry.Item?.Same(item) == true)
+                return slot;
+        }
+        return -1;
+    }
+
+    /// <summary>Por qué un archivo del banco no se puede usar, o null.</summary>
+    public string? GetProblem(int slot) => _slots.TryGetValue(slot, out var entry) ? entry.Problem : null;
+    public int ProblemCount => _slots.Values.Count(z => z.Problem is not null);
+    public IEnumerable<(int Slot, PKM Pokemon)> All => _slots.Where(z => z.Value.Pokemon is not null).Select(z => (z.Key, z.Value.Pokemon!));
 
     public PKM? Get(int slot) => _slots.TryGetValue(slot, out var entry) ? entry.Pokemon : null;
 
@@ -52,7 +99,7 @@ public sealed partial class Bank(string folder)
         if (_slots.ContainsKey(slot))
             throw new IOException("Esa casilla del banco está ocupada.");
         var data = Serialize(pk);
-        var path = Path.Combine(folder, $"{slot:0000} {Describe(pk)}.{pk.Extension}");
+        var path = Path.Combine(folder, GetFileName(slot, pk));
         File.WriteAllBytes(path + ".tmp", data);
         var saved = File.ReadAllBytes(path + ".tmp");
         if (TryRead(saved, path) is not { } check || check.GetType() != pk.GetType() || check.Nickname != pk.Nickname || !Serialize(check).AsSpan().SequenceEqual(data))
@@ -119,13 +166,11 @@ public sealed partial class Bank(string folder)
     {
         if (TryRead(data, name) is not { } pk)
             return "no es un archivo de Pokémon o está dañado.";
-        var bytes = Serialize(pk);
-        if (_slots.Values.Any(z => z.Pokemon is { } p && p.GetType() == pk.GetType() && Serialize(p).AsSpan().SequenceEqual(bytes)))
+        if (Contains(BankItem.Of(pk)))
             return "ya está en el banco.";
         // Evita Pokémon inventados: o salió de esta app sin cambios, o PKHeX lo da por legal.
-        bool sealedByApp = Seal().Match(name) is { Success: true } m && m.Groups[1].Value == Sign(bytes);
-        if (!sealedByApp && !new LegalityAnalysis(pk).Valid)
-            return "no es legal y no salió de este banco, así que podría estar editado.";
+        if (!IsSealed(name, pk) && !new LegalityAnalysis(pk).Valid)
+            return "no es legal y no salió de esta instalación de la app, así que podría estar editado.";
         Add(GetFirstFree(), pk);
         return null;
     }
@@ -133,8 +178,11 @@ public sealed partial class Bank(string folder)
     [GeneratedRegex(@"\[([0-9A-F]{16})\]")]
     private static partial Regex Seal();
 
-    // shortcut: la clave está en el código y frena ediciones casuales, no a quien lea el fuente; un sello real exigiría un servidor.
-    private static string Sign(byte[] data) => Convert.ToHexString(HMACSHA256.HashData("PC Pokemon: sello del banco v1"u8, data), 0, 8);
+    private static bool IsSealed(string name, PKM pk) => Seal().Match(name) is { Success: true } m && m.Groups[1].Value == Sign(Serialize(pk));
+
+    internal static bool IsTrusted(BankItem item) => TryRead(item.Data, item.Name) is { } pk && (IsSealed(item.Name, pk) || new LegalityAnalysis(pk).Valid);
+
+    private static string Sign(byte[] data) => Convert.ToHexString(HMACSHA256.HashData(Key, data), 0, 8);
 
     public static byte[] Serialize(PKM pk)
     {

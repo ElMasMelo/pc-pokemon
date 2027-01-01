@@ -5,6 +5,14 @@ namespace PcPokemon.Engine;
 /// <summary>Dónde aparece una especie dentro de un juego, según los datos de encuentros de PKHeX.</summary>
 public static class Habitat
 {
+    public static IReadOnlyList<string> Find(ushort species, GameVersion version)
+    {
+        var single = GameUtil.GameVersions.Contains(version) ? version : GameUtil.GameVersions.First(z => version.Contains(z));
+        var pk = EntityBlank.GetBlank(single.Context);
+        pk.Species = species;
+        return Find(pk, version);
+    }
+
     public static IReadOnlyList<string> Find(PKM pk, GameVersion version)
     {
         // Perla sin ROM figura como "Diamante / Perla": se miran las dos.

@@ -31,17 +31,28 @@ public static class SaveTransaction
         => Commit([(source, newSource), (dest, newDest)], backup, null, null);
 
     /// <summary>Partida a banco: primero se guarda en el banco; si la partida falla, se retira de él.</summary>
-    public static string? CommitDeposit(OpenSave source, SaveFile newSource, Bank bank, int slot, PKM pk, Action<string, byte[]> backup)
-        => Commit([(source, newSource)], backup, () => bank.Add(slot, pk), () => bank.Remove(slot));
+    public static string? CommitDeposit(OpenSave source, SaveFile newSource, Bank bank, IReadOnlyList<(int Slot, PKM Pokemon)> entries, Action<string, byte[]> backup)
+    {
+        var added = new List<int>();
+        return Commit([(source, newSource)], backup, () =>
+        {
+            foreach (var (slot, pk) in entries)
+            {
+                bank.Add(slot, pk);
+                added.Add(slot);
+            }
+        }, () => added.ForEach(bank.Remove));
+    }
 
     /// <summary>Banco a partida: el banco solo lo suelta cuando la partida ya está escrita.</summary>
-    public static string? CommitWithdraw(Bank bank, int slot, OpenSave dest, SaveFile newDest, Action<string, byte[]> backup)
+    public static string? CommitWithdraw(Bank bank, IEnumerable<int> slots, OpenSave dest, SaveFile newDest, Action<string, byte[]> backup)
     {
         if (Commit([(dest, newDest)], backup, null, null) is { } error)
             return error;
         try
         {
-            bank.Remove(slot);
+            foreach (int slot in slots)
+                bank.Remove(slot);
             return null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -69,6 +80,8 @@ public static class SaveTransaction
         }
         catch (Exception ex)
         {
+            try { undo?.Invoke(); } // el banco pudo recibir solo algunos
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return $"La partida no cambió, pero quedó una copia de un Pokémon en el banco: {ex.Message}"; }
             return $"No se guardó nada: {ex.Message}";
         }
 
@@ -92,7 +105,7 @@ public static class SaveTransaction
         }
     }
 
-    private static void Write(ISaveSource file, byte[] data)
+    internal static void Write(ISaveSource file, byte[] data)
     {
         file.Write(data);
         if (!file.Read().AsSpan().SequenceEqual(data))

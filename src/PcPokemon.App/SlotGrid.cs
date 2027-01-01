@@ -30,7 +30,7 @@ public sealed class SlotView : View
     public void Bind(Slot slot, PKM? pk, bool locked)
     {
         (Slot, Pokemon, Locked) = (slot, pk is { Species: not 0 } ? pk : null, locked);
-        ContentDescription = Pokemon is not { } p ? locked ? "Archivo ilegible" : "Casilla vacía" : p.IsEgg ? "Huevo" : $"{p.Nickname}, {GameInfo.Strings.Species[p.Species]}, nivel {p.CurrentLevel}{(p.IsShiny ? ", variocolor" : "")}{(locked ? ", bloqueado" : "")}";
+        ContentDescription = Pokemon is not { } p ? locked ? "Casilla bloqueada" : "Casilla vacía" : p.IsEgg ? "Huevo" : $"{p.Nickname}, {GameInfo.Strings.Species[p.Species]}, nivel {p.CurrentLevel}{(p.IsShiny ? ", variocolor" : "")}{(locked ? ", bloqueado" : "")}";
         SetState(SlotState.Normal);
     }
 
@@ -77,7 +77,7 @@ public sealed class SlotView : View
             _paint.Color = State is SlotState.Held or SlotState.Selected ? Ui.Hand : Ui.Valid;
             canvas.DrawRect(pad, pad, Width - pad, Height - pad, _paint);
         }
-        if (Locked && Pokemon is not null)
+        if (Locked)
         {
             _paint.SetStyle(Paint.Style.Fill);
             _paint.Color = Ui.Alert;

@@ -3,13 +3,17 @@
 App de Android que encuentra tus juegos de Pokémon, los abre en tu emulador y te deja mover e intercambiar Pokémon entre tus propias partidas.
 
 - **Biblioteca**: detecta ROMs y partidas, con portada. «Jugar» abre el emulador que elijas la primera vez.
+- **Mis Pokémon**: busca en todas tus partidas y en el banco, dice qué especies te faltan y dónde aparecen, y cuáles pueden evolucionar por intercambio.
 - **PC**: muestra las cajas, el equipo y una ficha tipo Pokédex con los lugares donde aparece cada especie.
 - **Traspaso e intercambio** entre dos partidas, con evolución por intercambio y aviso cuando no existe ruta oficial.
+- **Mover varios** Pokémon a la vez, o una caja entera.
 - **Devolver a un juego anterior**: solo si el Pokémon sigue siendo legal allí. La app guarda en privado el original de cada Pokémon que convierte; ese registro se pierde al desinstalarla.
-- **Banco**: guarda Pokémon fuera de los juegos, los descarga como archivo y los vuelve a importar.
+- **Banco**: guarda Pokémon fuera de los juegos, los descarga como archivo y los vuelve a importar. Cada archivo lleva un sello propio de la instalación: en otro teléfono, o si reinstalas la app, solo se aceptan los que PKHeX da por legales.
 - **Sin editor**: no se pueden crear ni modificar Pokémon.
 
-Antes de cada cambio guarda una copia de la partida y conserva las 2 últimas.
+Antes de cada cambio guarda una copia de las partidas. «Deshacer cambios» las devuelve todas juntas, también el banco, para que ningún Pokémon se duplique ni se pierda.
+
+La biblioteca se abre con los últimos juegos encontrados y solo revisa sus carpetas. Si falta alguno, busca en todo el teléfono; también puedes pedirlo con el botón de buscar.
 
 ## Emuladores
 
