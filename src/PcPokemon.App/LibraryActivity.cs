@@ -61,16 +61,16 @@ public class LibraryActivity : Activity
         column.AddView(_status, Ui.Size(Ui.Match, Ui.Wrap));
 
         _tools = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-        _tools.AddView(Ui.Tool(this, "Banco", Casing.Bank.Case, Color.White, () => Open(null, null, true)), Ui.Size(0, Ui.Match, 1));
+        _tools.AddView(Ui.WithIcon(Ui.Tool(this, "Banco", Ui.Vault, Color.White, () => Open(null, null, true)), Resource.Drawable.ic_bank), Ui.Size(0, Ui.Match, 1));
         var mine = Ui.Size(0, Ui.Match, 1.3f);
         mine.LeftMargin = Ui.Dp(10);
-        _tools.AddView(Ui.Tool(this, "Mis Pokémon", Casing.Bank.Case, Color.White, () => StartActivity(new Intent(this, typeof(MineActivity)))), mine);
+        _tools.AddView(Ui.WithIcon(Ui.Tool(this, "Mis Pokémon", Ui.Mine, Color.White, () => StartActivity(new Intent(this, typeof(MineActivity)))), Resource.Drawable.ic_ball), mine);
         column.AddView(_tools, ToolSize());
         _moreTools = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-        _moreTools.AddView(Ui.Tool(this, "Partidas guardadas", Casing.Bank.Case, Color.White, () => OpenSaves(null)), Ui.Size(0, Ui.Match, 1.6f));
-        var guide = Ui.Size(0, Ui.Match, 0.7f);
+        _moreTools.AddView(Ui.WithIcon(Ui.Tool(this, "Partidas", Ui.Files, Color.White, () => OpenSaves(null)), Resource.Drawable.ic_save), Ui.Size(0, Ui.Match, 1));
+        var guide = Ui.Size(0, Ui.Match, 1.3f);
         guide.LeftMargin = Ui.Dp(10);
-        _moreTools.AddView(Ui.Tool(this, "Guía", Casing.Bank.Case, Color.White, () => Guide.Show(_root)), guide);
+        _moreTools.AddView(Ui.WithIcon(Ui.Tool(this, "Guía", Ui.Paper, Ui.Ink, () => Guide.Show(_root)), Resource.Drawable.ic_book), guide);
         column.AddView(_moreTools, ToolSize());
         _route = Ui.Button(this, "", Ui.Hand, Ui.Ink, () =>
         {
@@ -307,35 +307,33 @@ public class LibraryActivity : Activity
             return;
         }
         Sfx.Play("select");
-        var options = new List<(string, Action?)> { ("Cancelar", null) };
-        var text = game.Title;
+        var tiles = new List<Tile>();
+        var text = "";
+        if (game.Rom is not null && !game.IsUpdateOnly)
+            tiles.Add(new(Resource.Drawable.ic_play, Launcher.GetChosen(game) is { } emulator ? $"Jugar en {emulator.Name}" : "Jugar", Ui.Play, () => Play(game), true));
         if (game.Save is null)
         {
-            text += game.Problem is null && Launcher.GetChosen(game) is { IsClosed: true } closed
-                ? $"\n{closed.Name} guarda en una carpeta que Android no deja abrir a otras apps, así que su partida no se ve aquí. {(Launcher.GetOpenAlternative(game) is { } other ? $"Con {other.Name} sí: mantén pulsado el juego para cambiar de emulador." : "Con RetroArch sí.")}"
-                : game.IsUpdateOnly ? $"\n{game.Problem}"
-                : game.Problem is not null ? "\nEs una versión modificada: puedes jugarla, pero su PC no se puede abrir."
-                : "\nNo encontré su partida. Puedes importar una, por ejemplo la de tu PC. Si ya guardaste en el juego, pulsa arriba el botón de buscar o conecta la carpeta de tu emulador.";
+            text = game.Problem is null && Launcher.GetChosen(game) is { IsClosed: true } closed
+                ? $"{closed.Name} guarda en una carpeta que Android no deja abrir a otras apps, así que su partida no se ve aquí. {(Launcher.GetOpenAlternative(game) is { } other ? $"Con {other.Name} sí: cámbialo en Ajustes." : "Con RetroArch sí.")}"
+                : game.IsUpdateOnly ? game.Problem!
+                : game.Problem is not null ? "Es una versión modificada: puedes jugarla, pero su PC no se puede abrir."
+                : "No encontré su partida. En Partidas puedes importar una, por ejemplo la de tu PC. Si ya guardaste en el juego, pulsa arriba el botón de buscar o conecta la carpeta de tu emulador.";
         }
         else
         {
-            if (game.Problem is { } problem)
+            text = game.Problem ?? (game.Trainer.Length == 0 ? "" : $"{game.Trainer}, {game.PlayTime} h");
+            tiles.Add(new(Resource.Drawable.ic_pc, "Ver PC", Ui.Machine, () => Open(game, null)));
+            if (game.Problem is null)
             {
-                text += $"\n{problem}";
+                tiles.Add(new(Resource.Drawable.ic_bank, "Banco", Ui.Vault, () => Open(game, null, true)));
+                tiles.Add(new(Resource.Drawable.ic_trade, "Intercambiar", Ui.Swap, () => { (_tradeSource, _tradeSlot, _console) = (game, null, null); Refresh(); }));
+                tiles.Add(new(Resource.Drawable.ic_trophy, "Logros", Ui.Goals, () => ShowProgress(game)));
             }
-            else
-            {
-                options.Add(("Progreso y logros", () => ShowProgress(game)));
-                options.Add(("Mover al banco o traer", () => Open(game, null, true)));
-                options.Add(("Intercambiar con otro juego", () => { (_tradeSource, _tradeSlot, _console) = (game, null, null); Refresh(); }));
-            }
-            options.Add(("Abrir PC", () => Open(game, null)));
         }
         if (game.CanImport || game.Save is not null)
-            options.Insert(1, ("Importar o guardar partida", () => OpenSaves(game)));
-        if (game.Rom is not null && !game.IsUpdateOnly)
-            options.Add((Launcher.GetChosen(game) is { } emulator ? $"Jugar en {emulator.Name}" : "Jugar", () => Play(game)));
-        Dialogs.Show(_root, text, [.. options]);
+            tiles.Add(new(Resource.Drawable.ic_save, "Partidas", Ui.Files, () => OpenSaves(game)));
+        tiles.Add(new(Resource.Drawable.ic_settings, "Ajustes", Ui.Paper, () => ShowOptions(game)));
+        Dialogs.Menu(_root, game.Title, text, [.. tiles]);
     }
 
     private async void ShowProgress(GameEntry game)
@@ -393,10 +391,10 @@ public class LibraryActivity : Activity
 
     private void ShowOptions(GameEntry game)
     {
-        var options = new List<(string, Action?)> { ("Cancelar", null), ("Cambiar portada", () => ChooseCover(game)) };
+        var tiles = new List<Tile> { new(Resource.Drawable.ic_image, "Portada", Ui.Paper, () => ChooseCover(game)) };
         if (game.Rom is not null)
-            options.Add(("Cambiar emulador", () => ChooseEmulator(game)));
-        Dialogs.Show(_root, game.Title, [.. options]);
+            tiles.Add(new(Resource.Drawable.ic_gamepad, "Emulador", Ui.Paper, () => ChooseEmulator(game)));
+        Dialogs.Menu(_root, game.Title, "", [.. tiles]);
     }
 
     private void Play(GameEntry game)
@@ -425,7 +423,7 @@ public class LibraryActivity : Activity
         }
         var list = new LinearLayout(this) { Orientation = Orientation.Vertical };
         list.AddView(Ui.Text(this, $"¿Con qué emulador juegas a {game.Title}?", 19, Ui.Ink, Ui.Pixel));
-        var hint = Ui.Text(this, "Se recordará. Para cambiarlo, mantén pulsado el juego en la biblioteca.", 15, Ui.InkSoft);
+        var hint = Ui.Text(this, "Se recordará. Para cambiarlo, toca el juego y entra en Ajustes.", 15, Ui.InkSoft);
         hint.SetPadding(0, Ui.Dp(4), 0, Ui.Dp(4));
         list.AddView(hint);
         foreach (var emulator in installed)
@@ -494,13 +492,13 @@ public class LibraryActivity : Activity
         }
     }
 
-    private void ShowCopies() => Dialogs.Show(_root,
+    private void ShowCopies() => Dialogs.Menu(_root, "Copias",
         "Tus datos son el origen de cada Pokémon, el nivel real de los que están a 50, su diario, lo que marcaste en las rutas y la ruta que sigues. Guárdalos antes de cambiar de teléfono o desinstalar la app.",
-        ("Cancelar", null), ("Recuperar mis datos", () => StartActivityForResult(new Intent(Intent.ActionOpenDocument).AddCategory(Intent.CategoryOpenable)!.SetType("*/*")!
+        new(Resource.Drawable.ic_undo, "Deshacer un cambio", Ui.Swap, ShowHistory, true),
+        new(Resource.Drawable.ic_download, "Recuperar datos", Ui.Files, () => StartActivityForResult(new Intent(Intent.ActionOpenDocument).AddCategory(Intent.CategoryOpenable)!.SetType("*/*")!
             .PutExtra(Android.Provider.DocumentsContract.ExtraInitialUri, Android.Provider.DocumentsContract.BuildDocumentUri("com.android.externalstorage.documents", "primary:Documents")), ImportRequest)),
-        ("Guardar mis datos", () => StartActivityForResult(new Intent(Intent.ActionCreateDocument).AddCategory(Intent.CategoryOpenable)!.SetType("application/zip")!
-            .PutExtra(Android.Provider.DocumentsContract.ExtraInitialUri, Android.Provider.DocumentsContract.BuildDocumentUri("com.android.externalstorage.documents", "primary:Documents"))!.PutExtra(Intent.ExtraTitle, $"PC Pokemon {DateTime.Now:yyyy-MM-dd}.zip"), ExportRequest)),
-        ("Deshacer un cambio", ShowHistory));
+        new(Resource.Drawable.ic_share, "Guardar mis datos", Ui.Files, () => StartActivityForResult(new Intent(Intent.ActionCreateDocument).AddCategory(Intent.CategoryOpenable)!.SetType("application/zip")!
+            .PutExtra(Android.Provider.DocumentsContract.ExtraInitialUri, Android.Provider.DocumentsContract.BuildDocumentUri("com.android.externalstorage.documents", "primary:Documents"))!.PutExtra(Intent.ExtraTitle, $"PC Pokemon {DateTime.Now:yyyy-MM-dd}.zip"), ExportRequest)));
 
     private async void Export(Android.Net.Uri uri)
     {

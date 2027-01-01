@@ -24,12 +24,20 @@ public class PcActivity : Activity
     /// <summary>Casilla que se enseña al abrir el primer juego; se usa una vez.</summary>
     public static Slot? StartAt { get; set; }
 
+    /// <summary>Al abrir, pregunta enseguida si pasa al banco el de StartAt y luego vuelve; se usa una vez.</summary>
+    public static bool DepositStart { get; set; }
+
     public FrameLayout Root { get; private set; } = null!;
     private LinearLayout _panes = null!;
     private TextView _message = null!;
     private ScrollView? _info;
     private Button? _tradeButton, _moveButton;
     private LinearLayout? _normalButtons, _pickButtons;
+    private LinearLayout _bar = null!;
+    private Button? _depositButton;
+    /// <summary>El Pokémon de la ficha, cuando se mira un solo juego.</summary>
+    private SlotView? _shown;
+    private bool _returning;
     private Button _sendButton = null!;
     /// <summary>Casillas marcadas para mover juntas; todas del mismo lado.</summary>
     private readonly HashSet<Slot> _picked = [];
@@ -57,7 +65,8 @@ public class PcActivity : Activity
         var column = new LinearLayout(this) { Orientation = Orientation.Vertical };
         _panes = new LinearLayout(this) { Orientation = GetDirection(Resources!.Configuration!) };
         column.AddView(_panes, Ui.Size(Ui.Match, 0, 1));
-        column.AddView(BuildMessageBar(), Ui.Size(Ui.Match, Ui.Dp(Games.Count == 2 || (WithBank && Games.Count == 1) ? 112 : 84)));
+        column.AddView(BuildMessageBar(), Ui.Size(Ui.Match, Ui.Dp(84)));
+        PlaceBar(Resources!.Configuration!);
         Root.AddView(column, new FrameLayout.LayoutParams(Ui.Match, Ui.Match));
         SetContentView(Root);
         Ui.FitSystemBars(Root, this);
@@ -69,6 +78,8 @@ public class PcActivity : Activity
         bool withBank = WithBank;
         var start = StartAt;
         StartAt = null;
+        _returning = DepositStart;
+        DepositStart = false;
         try
         {
             var (saves, bank) = await Task.Run(() => (games.Select(OpenGame).ToList(), withBank ? Vault.OpenBank() : null));
@@ -94,11 +105,15 @@ public class PcActivity : Activity
             _info = new ScrollView(this) { Background = new Window(Ui.Paper, Ui.Ink) };
             _info.SetPadding(Ui.Dp(6), Ui.Dp(6), Ui.Dp(6), Ui.Dp(6));
             _panes.AddView(_info, HalfSize(Resources!.Configuration!));
-            if (bank is null)
-                ((View)_message.Parent!).Visibility = ViewStates.Gone;
+            if (bank is null && _depositButton is null)
+                _bar.Visibility = ViewStates.Gone;
             ResetMessage();
             if (start is { } shown && _open[0].Slots.FirstOrDefault(z => z.Slot == shown) is { Pokemon: not null } slot)
+            {
                 ShowInfo(_open[0], slot, false);
+                if (_returning)
+                    SendToBank(_open[0], slot);
+            }
             else
                 ShowFirst();
         }
@@ -125,6 +140,20 @@ public class PcActivity : Activity
         _panes.Orientation = GetDirection(newConfig);
         for (int i = 0; i < _panes.ChildCount; i++)
             _panes.GetChildAt(i)!.LayoutParameters = HalfSize(newConfig);
+        PlaceBar(newConfig);
+    }
+
+    /// <summary>En horizontal los botones van al lado del mensaje, para dejar más alto a las cajas.</summary>
+    private void PlaceBar(Configuration config)
+    {
+        if (_normalButtons is null)
+            return;
+        bool wide = GetDirection(config) == Orientation.Horizontal;
+        _bar.Orientation = wide ? Orientation.Horizontal : Orientation.Vertical;
+        _bar.LayoutParameters = Ui.Size(Ui.Match, Ui.Dp(wide ? 64 : 112));
+        _message.LayoutParameters = wide ? Ui.Size(0, Ui.Wrap, 1) : Ui.Size(Ui.Match, 0, 1);
+        foreach (var row in new[] { _normalButtons, _pickButtons! })
+            row.LayoutParameters = Ui.Size(wide ? Ui.Dp(400) : Ui.Match, Ui.Wrap);
     }
 
     private static LinearLayout.LayoutParams HalfSize(Configuration config)
@@ -133,10 +162,11 @@ public class PcActivity : Activity
     private void ShowFirst()
     {
         _info!.RemoveAllViews();
+        SetShown(null);
         if (_open[0].Slots.Where(z => z.Pokemon is not null).OrderByDescending(z => z.Slot.Party).FirstOrDefault() is { } first)
             ShowInfo(_open[0], first, false);
         else
-            _info.AddView(Ui.Text(this, _open[0].Bank is null ? "Esta caja está vacía." : "Tu banco está vacío. Para guardar un Pokémon, elige un juego en la biblioteca y pulsa «Mover al banco o traer».", 17, Ui.Ink, Ui.Pixel));
+            _info.AddView(Ui.Text(this, _open[0].Bank is null ? "Esta caja está vacía." : "Tu banco está vacío. Para guardar un Pokémon, abre la PC de un juego, tócalo y pulsa «Pasar al banco».", 17, Ui.Ink, Ui.Pixel));
     }
 
     private void ShowInfo(PcPane pane, SlotView view, bool sound = true)
@@ -145,12 +175,23 @@ public class PcActivity : Activity
             slot.SetState(slot == view ? SlotState.Selected : SlotState.Normal);
         _info!.RemoveAllViews();
         _info.AddView(BuildInfo(pane, view.Pokemon!));
+        SetShown(view);
         if (sound)
         {
             Sfx.Play("open");
             Sfx.Cry(view.Pokemon!);
         }
         _info.ScrollTo(0, 0);
+    }
+
+    private void SetShown(SlotView? view)
+    {
+        _shown = view;
+        if (_depositButton is null)
+            return;
+        _depositButton.Enabled = view is not null;
+        _depositButton.Alpha = view is not null ? 1 : 0.5f;
+        Say(view?.Pokemon is not { } pk ? "Toca un Pokémon para verlo." : pk.IsEgg ? "Huevo" : $"{pk.Nickname}, nivel {pk.CurrentLevel}");
     }
 
     private sealed class BackCallback(PcActivity owner) : Java.Lang.Object, Android.Window.IOnBackInvokedCallback
@@ -163,8 +204,13 @@ public class PcActivity : Activity
 
     private void GoBack()
     {
-        if (_busy || Dialogs.Close(Root))
+        if (_busy)
             return; // nunca salir con una escritura a medias
+        if (Dialogs.Close(Root))
+        {
+            _returning = false;
+            return;
+        }
         if (_picking)
             SetPicking(false);
         else if (_held is not null)
@@ -175,7 +221,7 @@ public class PcActivity : Activity
 
     private View BuildMessageBar()
     {
-        var bar = new LinearLayout(this) { Orientation = Orientation.Horizontal, Background = new Window(Ui.Paper, Ui.Ink) };
+        var bar = _bar = new LinearLayout(this) { Orientation = Orientation.Horizontal, Background = new Window(Ui.Paper, Ui.Ink) };
         bar.SetGravity(GravityFlags.CenterVertical);
         bar.SetPadding(Ui.Dp(14), Ui.Dp(6), Ui.Dp(8), Ui.Dp(6));
         _message = Ui.Text(this, "", 16, Ui.Ink, Ui.Pixel);
@@ -198,17 +244,17 @@ public class PcActivity : Activity
             }
         }
         if (Games.Count + (WithBank ? 1 : 0) == 2)
-            AddTwoPaneButtons(bar);
+            AddButtons(bar);
+        else if (!WithBank && Games[0].Problem is null)
+            AddButtons(bar);
         return bar;
     }
 
-    private void AddTwoPaneButtons(LinearLayout bar)
+    private void AddButtons(LinearLayout bar)
     {
-        bar.Orientation = Orientation.Vertical;
         bar.SetPadding(Ui.Dp(10), Ui.Dp(4), Ui.Dp(10), Ui.Dp(6));
         _message.SetMinHeight(0);
         _message.SetMaxLines(2);
-        _message.LayoutParameters = Ui.Size(Ui.Match, 0, 1);
         _normalButtons = new LinearLayout(this);
         _pickButtons = new LinearLayout(this) { Visibility = ViewStates.Gone };
         if (Games.Count == 2)
@@ -219,7 +265,16 @@ public class PcActivity : Activity
             Add(_normalButtons, _tradeButton);
             PaintMode();
         }
-        Add(_normalButtons, Ui.Button(this, "Mover varios", Ui.Paper, Ui.Ink, () => SetPicking(true)));
+        if (Games.Count == 1 && !WithBank)
+        {
+            Add(_normalButtons, _depositButton = Ui.WithIcon(Ui.Button(this, "Pasar al banco", Ui.Vault, Color.White, () => SendToBank(_open[0], _shown!)), Resource.Drawable.ic_bank));
+            Add(_normalButtons, Ui.Button(this, "Ver el banco", Ui.Paper, Ui.Ink, OpenWithBank));
+            ((LinearLayout.LayoutParams)_depositButton.LayoutParameters!).Weight = 1.4f;
+            _depositButton.SetPadding(Ui.Dp(14), 0, Ui.Dp(8), 0);
+            SetShown(null);
+        }
+        else
+            Add(_normalButtons, Ui.Button(this, "Mover varios", Ui.Paper, Ui.Ink, () => SetPicking(true)));
         Add(_pickButtons, Ui.Button(this, "Cancelar", Ui.Paper, Ui.Ink, () => SetPicking(false)));
         Add(_pickButtons, Ui.Button(this, "Toda la caja", Ui.Paper, Ui.Ink, PickBox));
         Add(_pickButtons, _sendButton = Ui.Button(this, "Pasar", Ui.Hand, Ui.Ink, SendPicked));
@@ -403,7 +458,8 @@ public class PcActivity : Activity
         if (_held is { } same && same.Slot == view.Slot)
         {
             Release();
-            Dialogs.Show(Root, BuildInfo(pane, pk), ("Cerrar", null));
+            var close = new Tile(Resource.Drawable.ic_close, "Cerrar", Ui.Paper, null);
+            Dialogs.Menu(Root, BuildInfo(pane, pk), pane.Bank is null ? [new(Resource.Drawable.ic_bank, "Pasar al banco", Ui.Vault, () => SendToBank(pane, view)), close] : [close]);
             Sfx.Play("open");
             Sfx.Cry(pk);
             return;
@@ -542,11 +598,57 @@ public class PcActivity : Activity
         return trading ? TradeService.Trade(source.Save, from, target.Save, to, lower) : TradeService.Transfer(source.Save, from, target.Save, to, lower);
     }
 
-    private async void DropOn(PcPane target, SlotView view)
+    private void DropOn(PcPane target, SlotView view)
     {
         var held = _held!.Value;
-        var (source, slot, trading) = (held.Pane, view.Slot, _trading);
         Release();
+        Move(held, target, view.Slot, view.Pokemon, _trading);
+    }
+
+    /// <summary>Lo guarda en la primera casilla libre, sin tener que abrir el banco antes.</summary>
+    private async void SendToBank(PcPane pane, SlotView view)
+    {
+        if (_busy || _open.Count == 0 || view.Pokemon is not { } pk)
+            return;
+        if (!Scanner.HasStorageAccess())
+        {
+            Dialogs.Show(Root, "El banco se guarda en Documentos. Vuelve a la biblioteca, toca «Banco» y da el permiso para usarlo.", ("Entendido", null));
+            return;
+        }
+        var from = view.Slot;
+        var target = _open.Find(z => z.Bank is not null);
+        if (target is null)
+        {
+            _busy = true;
+            try { target = new PcPane(this, null, null, await Task.Run(Vault.OpenBank)); }
+            catch (Exception ex) { Dialogs.Show(Root, $"No se pudo abrir el banco: {ex.Message}", ("Entendido", null)); }
+            _busy = false;
+            if (target is null || IsDestroyed)
+                return;
+        }
+        var to = new Slot(false, target.Bank!.GetFirstFree());
+        target.GoTo(to);
+        Move((pane, from, LevelLoan.Restore(pk)), target, to, null, false);
+    }
+
+    /// <summary>La misma PC con el banco al lado, para mover varios o elegir la casilla.</summary>
+    private void OpenWithBank()
+    {
+        if (_busy || _open.Count == 0)
+            return;
+        if (!Scanner.HasStorageAccess())
+        {
+            Dialogs.Show(Root, "El banco se guarda en Documentos. Vuelve a la biblioteca, toca «Banco» y da el permiso para usarlo.", ("Entendido", null));
+            return;
+        }
+        (WithBank, Games, StartAt) = (true, [_open[0].Game!], _shown?.Slot);
+        StartActivity(new Intent(this, typeof(PcActivity)));
+        Finish();
+    }
+
+    private async void Move((PcPane Pane, Slot Slot, PKM Pokemon) held, PcPane target, Slot slot, PKM? occupant, bool trading)
+    {
+        var source = held.Pane;
         _busy = true;
         var outcome = await Task.Run(() => TryPrepare(false));
         _busy = false;
@@ -555,15 +657,16 @@ public class PcActivity : Activity
         if (!outcome.Success)
         {
             Sfx.Play("error");
+            _returning = false;
             Dialogs.Show(Root, outcome.Error!, ("Entendido", null));
             return;
         }
 
         var name = held.Pokemon.IsEgg ? "el huevo" : held.Pokemon.Nickname;
-        var question = trading ? $"¿Cambiar a {name} por {view.Pokemon!.Nickname}?" : $"¿Pasar a {name} {(target.Bank is null ? "a" : "al")} {target.Title}?";
-        var incoming = view.Pokemon is { } other ? LevelLoan.Restore(other) : null;
+        var question = trading ? $"¿Cambiar a {name} por {occupant!.Nickname}?" : $"¿Pasar a {name} {(target.Bank is null ? "a" : "al")} {target.Title}?";
+        var incoming = occupant is { } other ? LevelLoan.Restore(other) : null;
         PKM[] arriving = [held.Pokemon, .. incoming is null ? (PKM[])[] : [incoming]];
-        Confirm(question, outcome.Warnings, source, target, () => Commit(source, target, outcome.Source, outcome.Dest, [(held.Slot, slot.Index, held.Pokemon)], incoming, outcome.Evolutions, outcome.Loans, incoming is null ? "Traspaso hecho y guardado." : "Intercambio hecho y guardado."),
+        Confirm(question, outcome.Warnings, source, target, () => Commit(source, target, outcome.Source, outcome.Dest, [(held.Slot, slot.Index, held.Pokemon)], incoming, outcome.Evolutions, outcome.Loans, incoming is not null ? "Intercambio hecho y guardado." : target.Bank is null ? "Traspaso hecho y guardado." : $"{char.ToUpper(name[0])}{name[1..]} ya está en el banco."),
             GetLowerText(arriving, target), lower =>
             {
                 var next = TryPrepare(lower);
@@ -606,10 +709,10 @@ public class PcActivity : Activity
             body.AddView(check, p);
         }
         body.AddView(lines);
-        var note = Ui.Text(this, (WithBank ? "Cierra el juego" : "Cierra los dos juegos") + " en el emulador antes de seguir y, al volver, no cargues un estado guardado anterior: desharía el cambio.", 15, Ui.InkSoft);
+        var note = Ui.Text(this, ((source.Bank ?? target.Bank) is not null ? "Cierra el juego" : "Cierra los dos juegos") + " en el emulador antes de seguir y, al volver, no cargues un estado guardado anterior: desharía el cambio.", 15, Ui.InkSoft);
         note.SetPadding(0, Ui.Dp(8), 0, 0);
         body.AddView(note);
-        Dialogs.Show(Root, body, ("No", null), ("Sí", Accept));
+        Dialogs.Show(Root, body, ("No", _returning ? Finish : null), ("Sí", Accept));
 
         void Fill(IEnumerable<string> texts)
         {
@@ -706,12 +809,17 @@ public class PcActivity : Activity
             target.Reload(target.Bank is null ? reloaded?[^1] ?? target.Open : null);
             if (_picking)
                 SetPicking(false);
-            else
+            else if (_info is null)
                 ResetMessage();
+            else if (_open[0].Slots.FirstOrDefault(z => z.Pokemon is not null && z.Slot.Party == moved[0].From.Party && z.Slot.Index >= moved[0].From.Index) is { } next)
+                ShowInfo(_open[0], next, false); // queda listo el siguiente, para pasar varios seguidos
+            else
+                ShowFirst();
         }
         if (error is not null)
         {
             Refresh();
+            _returning = false;
             Sfx.Play("error");
             Dialogs.Show(Root, error, ("Entendido", null));
             return;
@@ -727,6 +835,12 @@ public class PcActivity : Activity
             Refresh();
             Sfx.Play("done");
             Sfx.Cry(incoming ?? moved[0].Pokemon);
+            if (_returning)
+            {
+                Toast.MakeText(this, done, ToastLength.Short)!.Show();
+                Finish();
+                return;
+            }
             PlayEvolutions(new Queue<Evolution>(evolutions), done);
         });
     }
@@ -735,6 +849,8 @@ public class PcActivity : Activity
 
     private PointF GetCenter(View pane)
     {
+        if (pane.Parent is null) // el banco, cuando no está a la vista
+            pane = (View?)_info ?? Root;
         int[] a = new int[2], b = new int[2];
         pane.GetLocationInWindow(a);
         Root.GetLocationInWindow(b);

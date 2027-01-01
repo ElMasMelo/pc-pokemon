@@ -165,20 +165,20 @@ public class SavesActivity : Activity
         if (_busy)
             return;
         var save = item.Save;
-        var options = new List<(string, Action?)> { ("Cancelar", null) };
+        var remove = new List<Tile>();
         if (item.CloudName is { } name)
-            options.Add(("Quitar de la nube", () => AskRemove("de la nube", item.Path is not null, () => { Cloud.Edit(z => SaveArchive.Remove(z, name)); return null; })));
+            remove.Add(new(Resource.Drawable.ic_trash, "Quitar de la nube", Ui.Alert, () => AskRemove("de la nube", item.Path is not null, () => { Cloud.Edit(z => SaveArchive.Remove(z, name)); return null; })));
         if (item.Path is { } path)
-            options.Add(("Quitar del teléfono", () => AskRemove("del teléfono", item.CloudName is not null, () => { System.IO.File.Delete(path); return null; })));
-        options.Add(("Descargar para el PC", () => Export(item)));
-        if (item.Path is null)
-            options.Add(("Descargar al teléfono", () => Run("Descargando…", () => { SaveShelf.Add(SaveShelf.Load(item)); return null; })));
-        if (item.CloudName is null)
-            options.Add(("Guardar en línea", () => Upload(item)));
+            remove.Add(new(Resource.Drawable.ic_trash, "Quitar de aquí", Ui.Alert, () => AskRemove("del teléfono", item.CloudName is not null, () => { System.IO.File.Delete(path); return null; })));
+        List<Tile> tiles = [new(Resource.Drawable.ic_gamepad, "Cargar en el juego", Ui.Play, () => ChooseGame(item), true)];
         if (GamesFor(save).Find(z => z.Save is not null && z.Trainer == save.Trainer) is { } current)
-            options.Add(("Actualizar desde el juego", () => Refresh(item, current)));
-        options.Add(("Cargar en el juego", () => ChooseGame(item)));
-        Dialogs.Show(_root, $"{GameCatalog.Get(save.Version).Title}\n{(save.Trainer.Length == 0 ? "" : $"{save.Trainer}, {save.PlayTime} h\n")}{save.Date:d MMM yyyy, HH:mm}", [.. options]);
+            tiles.Add(new(Resource.Drawable.ic_refresh, "Traer del juego", Ui.Machine, () => Refresh(item, current)));
+        tiles.Add(new(Resource.Drawable.ic_share, "Exportar", Ui.Files, () => Export(item)));
+        if (item.Path is null)
+            tiles.Add(new(Resource.Drawable.ic_download, "Descargar", Ui.Files, () => Run("Descargando…", () => { SaveShelf.Add(SaveShelf.Load(item)); return null; })));
+        if (item.CloudName is null)
+            tiles.Add(new(Resource.Drawable.ic_cloud, "A la nube", Ui.Files, () => Upload(item)));
+        Dialogs.Menu(_root, GameCatalog.Get(save.Version).Title, $"{(save.Trainer.Length == 0 ? "" : $"{save.Trainer}, {save.PlayTime} h\n")}{save.Date:d MMM yyyy, HH:mm}", [.. tiles, .. remove]);
     }
 
     private void AskRemove(string place, bool hasCopy, Func<string?> remove) => Dialogs.Show(_root,

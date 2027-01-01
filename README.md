@@ -16,7 +16,7 @@ App de Android que encuentra tus juegos de Pokémon, los abre en tu emulador y t
 - **Traspaso e intercambio** entre dos partidas, con evolución por intercambio y aviso cuando no existe ruta oficial.
 - **Mover varios** Pokémon a la vez, o una caja entera.
 - **Devolver a un juego anterior**: solo si el Pokémon sigue siendo legal allí con lo que tiene ahora. La app guarda en privado el original de cada Pokémon que convierte; si ese registro no existe (se movió con una versión vieja o se reinstaló la app), deduce el encuentro a partir de su juego, entrenador y PID. Las cintas que ganó en el juego nuevo se recuperan al subir otra vez.
-- **Banco**: guarda Pokémon fuera de los juegos, los descarga como archivo y los vuelve a importar. Cada archivo lleva un sello propio de la instalación: en otro teléfono, o si reinstalas la app, solo se aceptan los que PKHeX da por legales.
+- **Banco**: guarda Pokémon fuera de los juegos con «Pasar al banco», desde la PC de cualquier juego o desde «Mis Pokémon», los descarga como archivo y los vuelve a importar. Cada archivo lleva un sello propio de la instalación: en otro teléfono, o si reinstalas la app, solo se aceptan los que PKHeX da por legales.
 - **Sin editor**: no se pueden crear ni modificar Pokémon.
 
 Antes de cada cambio guarda una copia de las partidas. «Deshacer cambios» las devuelve todas juntas, también el banco, para que ningún Pokémon se duplique ni se pierda.

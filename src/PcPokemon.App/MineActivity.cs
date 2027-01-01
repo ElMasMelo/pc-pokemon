@@ -510,23 +510,29 @@ public class MineActivity : Activity
 
     private void ShowFound(Found found)
     {
-        var options = new List<(string, Action?)> { ("Cerrar", null) };
+        var tiles = new List<Tile>();
         if (found.Game is not null)
-            options.Add(("Intercambiar con otro juego", () => { LibraryActivity.TradeFrom = found; Finish(); }));
+        {
+            tiles.Add(new(Resource.Drawable.ic_bank, "Pasar al banco", Ui.Vault, () =>
+            {
+                PcActivity.DepositStart = true;
+                Open(found);
+            }, true));
+            tiles.Add(new(Resource.Drawable.ic_trade, "Intercambiar", Ui.Swap, () => { LibraryActivity.TradeFrom = found; Finish(); }));
+        }
+        tiles.Add(new(Resource.Drawable.ic_pc, "Ver su caja", Ui.Machine, () => Open(found)));
         if (!found.Pokemon.IsEgg)
-            options.Add(("Ruta, diario y crianza", () => ShowMore(found)));
-        options.Add(("Ver en su caja", () => Open(found)));
-        Dialogs.Show(_root, PokemonInfo.Build(this, found.Pokemon, found.Game?.Version ?? found.Pokemon.Version), [.. options]);
+            tiles.Add(new(Resource.Drawable.ic_route, "Ruta y diario", Ui.Goals, () => ShowMore(found)));
+        tiles.Add(new(Resource.Drawable.ic_close, "Cerrar", Ui.Paper, null));
+        Dialogs.Menu(_root, PokemonInfo.Build(this, found.Pokemon, found.Game?.Version ?? found.Pokemon.Version), [.. tiles]);
     }
 
     private void ShowMore(Found found)
     {
-        var options = new List<(string, Action?)> { ("Cerrar", null) };
+        List<Tile> tiles = [new(Resource.Drawable.ic_route, "Ruta de cintas", Ui.Goals, () => ShowJourney(found)), new(Resource.Drawable.ic_book, "Diario", Ui.Files, () => ShowDiary(found))];
         if (_games?.Find(z => z.Game == found.Game) is { Daycare: true } game)
-            options.Add(("Con quién puede criar", () => ShowCouples(found, game)));
-        options.Add(("Diario de viajes", () => ShowDiary(found)));
-        options.Add(("Ruta de cintas", () => ShowJourney(found)));
-        Dialogs.Show(_root, $"¿Qué quieres ver de {(found.Pokemon.IsNicknamed ? found.Pokemon.Nickname : found.Species)}?", [.. options]);
+            tiles.Add(new(Resource.Drawable.ic_egg, "Crianza", Ui.Mine, () => ShowCouples(found, game)));
+        Dialogs.Menu(_root, $"¿Qué quieres ver de {(found.Pokemon.IsNicknamed ? found.Pokemon.Nickname : found.Species)}?", "", [.. tiles]);
     }
 
     private void ShowDiary(Found found)

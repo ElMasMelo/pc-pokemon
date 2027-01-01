@@ -32,6 +32,10 @@ public static class Ui
     public static readonly Color Paper = Color.ParseColor("#F8F8F0"), Ink = Color.ParseColor("#303848"), InkSoft = Color.ParseColor("#5A6274"),
         Hand = Color.ParseColor("#F8B830"), Valid = Color.ParseColor("#38C070"), Done = Color.ParseColor("#1E7A44"), Alert = Color.ParseColor("#B02C28"), Male = Color.ParseColor("#2860B8"), Female = Color.ParseColor("#C03058");
 
+    /// <summary>Un color por función, el mismo en toda la app. Con texto blanco encima pasan todos de 4,5:1.</summary>
+    public static readonly Color Play = Done, Machine = Casing.App.Case, Vault = Casing.Bank.Case, Swap = Color.ParseColor("#A8481A"),
+        Goals = Color.ParseColor("#85590A"), Files = Male, Mine = Color.ParseColor("#9A2C66");
+
     private static readonly float Density = Application.Context.Resources!.DisplayMetrics!.Density;
     public static int Dp(float value) => (int)(value * Density + 0.5f);
 
@@ -70,6 +74,25 @@ public static class Ui
         view.SetMaxLines(1);
         view.SetAutoSizeTextTypeUniformWithConfiguration(12, 17, 1, (int)Android.Util.ComplexUnitType.Sp);
         return view;
+    }
+
+    /// <summary>Icono a la izquierda del texto, del mismo color que las letras.</summary>
+    public static Button WithIcon(Button view, int drawable, int size = 22)
+    {
+        var icon = GetIcon(view.Context!, drawable, size, new Color(view.CurrentTextColor));
+        view.SetCompoundDrawables(icon, null, null, null);
+        view.CompoundDrawablePadding = Dp(8);
+        view.Gravity = GravityFlags.CenterVertical | GravityFlags.Start;
+        view.SetPadding(Dp(14), 0, Dp(8), 0);
+        return view;
+    }
+
+    public static Drawable GetIcon(Context context, int drawable, int size, Color color)
+    {
+        var icon = context.GetDrawable(drawable)!.Mutate();
+        icon.SetTint(color);
+        icon.SetBounds(0, 0, Dp(size), Dp(size));
+        return icon;
     }
 
     public static ImageButton Icon(Context context, int drawable, string label, Action click)
@@ -240,10 +263,94 @@ public sealed class SplitLayout : LinearLayout
     }
 }
 
+/// <summary>Opción de un menú: icono, una o dos palabras y el color de su función.</summary>
+/// <param name="Main">Ocupa una fila entera, antes que las demás.</param>
+public sealed record Tile(int Icon, string Text, Color Color, Action? Click, bool Main = false);
+
 /// <summary>Capa con el cuadro de mensaje abajo y las respuestas, igual que en el juego.</summary>
 public static class Dialogs
 {
-    public static void Show(FrameLayout root, View content, params (string Text, Action? Action)[] options)
+    /// <summary>Menú de iconos con su título y una equis para cerrar.</summary>
+    public static void Menu(FrameLayout root, string title, string detail, params Tile[] tiles)
+    {
+        var context = root.Context!;
+        var column = new LinearLayout(context) { Orientation = Orientation.Vertical };
+        var head = new LinearLayout(context) { Orientation = Orientation.Horizontal };
+        head.SetGravity(GravityFlags.CenterVertical);
+        head.AddView(Ui.Text(context, title, 21, Ui.Ink, Ui.Pixel), Ui.Size(0, Ui.Wrap, 1));
+        var close = Ui.Icon(context, Resource.Drawable.ic_close, "Cerrar", () => Close(root));
+        close.SetColorFilter(Ui.Ink);
+        head.AddView(close, Ui.Size(Ui.Dp(48), Ui.Dp(48)));
+        column.AddView(head);
+        if (detail.Length != 0)
+            column.AddView(Ui.Text(context, detail, 16, Ui.InkSoft));
+        Menu(root, column, tiles);
+    }
+
+    public static void Menu(FrameLayout root, View content, params Tile[] tiles) => Open(root, content, (buttons, wide) =>
+    {
+        var context = root.Context!;
+        foreach (var tile in tiles.Where(z => z.Main))
+        {
+            var button = Create(tile);
+            Ui.WithIcon(button, tile.Icon, 26).CompoundDrawablePadding = Ui.Dp(14);
+            buttons.AddView(button, Place(Ui.Match, 0));
+        }
+        var rest = tiles.Where(z => !z.Main).ToList();
+        int columns = wide ? Math.Min(rest.Count, 6) : rest.Count is 2 or 4 ? 2 : 3;
+        foreach (var group in rest.Chunk(Math.Max(1, columns)))
+        {
+            var row = new LinearLayout(context) { Orientation = Orientation.Horizontal, BaselineAligned = false };
+            foreach (var tile in group)
+            {
+                var button = Create(tile);
+                button.SetPadding(Ui.Dp(4), Ui.Dp(10), Ui.Dp(4), Ui.Dp(6));
+                button.SetCompoundDrawables(null, Ui.GetIcon(context, tile.Icon, 26, new Color(button.CurrentTextColor)), null, null);
+                row.AddView(button, Ui.Size(0, Ui.Dp(wide ? 64 : 72), 1));
+                ((LinearLayout.LayoutParams)button.LayoutParameters!).LeftMargin = row.ChildCount == 1 ? 0 : Ui.Dp(8);
+            }
+            var p = Ui.Size(Ui.Match, Ui.Wrap);
+            p.TopMargin = Ui.Dp(8);
+            buttons.AddView(row, p);
+        }
+
+        Button Create(Tile tile) => Ui.Tool(context, tile.Text, tile.Color, tile.Color == Ui.Paper ? Ui.Ink : Color.White, () => { Close(root); tile.Click?.Invoke(); });
+
+        static LinearLayout.LayoutParams Place(int width, float weight)
+        {
+            var p = Ui.Size(width, Ui.Dp(56), weight);
+            p.TopMargin = Ui.Dp(12);
+            return p;
+        }
+    }, tiles.Length > 2, true);
+
+    public static void Show(FrameLayout root, View content, params (string Text, Action? Action)[] options) => Open(root, content, (buttons, wide) =>
+    {
+        var context = root.Context!;
+        bool stacked = options.Length > 2; // tres respuestas no caben en una fila
+        foreach (var group in (stacked ? options.AsEnumerable().Reverse() : options).Chunk(!stacked ? 2 : wide ? 3 : 1))
+        {
+            var row = new LinearLayout(context) { Orientation = Orientation.Horizontal, BaselineAligned = false };
+            row.SetGravity(GravityFlags.End);
+            foreach (var (text, action) in group)
+            {
+                bool main = action is not null && text != "No"; // «No» puede tener tarea, pero nunca destaca
+                var make = wide ? (Func<Context, string, Color, Color, Action, Button>)Ui.Tool : Ui.Button;
+                var button = make(context, text, main ? Casing.App.Case : Ui.Paper, main ? Color.White : Ui.Ink, () => { Close(root); action?.Invoke(); });
+                var p = stacked ? Ui.Size(0, Ui.Dp(48), 1) : Ui.Size(Ui.Wrap, Ui.Dp(48));
+                p.SetMargins(row.ChildCount == 0 && stacked ? 0 : Ui.Dp(10), Ui.Dp(stacked ? 8 : 12), 0, 0);
+                if (!stacked && wide)
+                    button.SetMinWidth(Ui.Dp(120));
+                row.AddView(button, p);
+            }
+            buttons.AddView(row, Ui.Size(Ui.Match, Ui.Wrap));
+        }
+    }, options.Length > 2, options.Length < 2);
+
+    /// <param name="fill">Pone los botones; se repite al girar el teléfono, con true en horizontal.</param>
+    /// <param name="broad">En horizontal necesita más ancho.</param>
+    /// <param name="dismiss">Tocar fuera lo cierra.</param>
+    private static void Open(FrameLayout root, View content, Action<LinearLayout, bool> fill, bool broad, bool dismiss)
     {
         var context = root.Context!;
         var scrim = new FrameLayout(context) { Clickable = true };
@@ -254,31 +361,9 @@ public static class Dialogs
         scroll.AddView(content);
         panel.AddView(scroll, new LinearLayout.LayoutParams(Ui.Match, Ui.Wrap, 1));
         var buttons = new LinearLayout(context) { Orientation = Orientation.Vertical };
-        void Fill(bool wide)
-        {
-            buttons.RemoveAllViews();
-            bool stacked = options.Length > 2; // tres respuestas no caben en una fila
-            foreach (var group in (stacked ? options.AsEnumerable().Reverse() : options).Chunk(!stacked ? 2 : wide ? 3 : 1))
-            {
-                var row = new LinearLayout(context) { Orientation = Orientation.Horizontal, BaselineAligned = false };
-                row.SetGravity(GravityFlags.End);
-                foreach (var (text, action) in group)
-                {
-                    bool main = action is not null;
-                    var make = wide ? (Func<Context, string, Color, Color, Action, Button>)Ui.Tool : Ui.Button;
-                    var button = make(context, text, main ? Casing.App.Case : Ui.Paper, main ? Color.White : Ui.Ink, () => { Close(root); action?.Invoke(); });
-                    var p = stacked ? Ui.Size(0, Ui.Dp(48), 1) : Ui.Size(Ui.Wrap, Ui.Dp(48));
-                    p.SetMargins(row.ChildCount == 0 && stacked ? 0 : Ui.Dp(10), Ui.Dp(stacked ? 8 : 12), 0, 0);
-                    if (!stacked && wide)
-                        button.SetMinWidth(Ui.Dp(120));
-                    row.AddView(button, p);
-                }
-                buttons.AddView(row, Ui.Size(Ui.Match, Ui.Wrap));
-            }
-        }
         bool isWide = Ui.IsWide(context);
-        int GetWidth(int available) => Math.Min(available - Ui.Dp(16), Ui.Dp(isWide && options.Length > 2 ? 760 : 560));
-        Fill(isWide);
+        int GetWidth(int available) => Math.Min(available - Ui.Dp(16), Ui.Dp(isWide && broad ? 760 : 560));
+        fill(buttons, isWide);
         panel.AddView(buttons, Ui.Size(Ui.Match, Ui.Wrap));
         var position = new FrameLayout.LayoutParams(GetWidth(root.Width), Ui.Wrap, GravityFlags.Bottom | GravityFlags.CenterHorizontal) { BottomMargin = Ui.Dp(8), TopMargin = Ui.Dp(8) };
         scrim.AddView(panel, position);
@@ -294,12 +379,15 @@ public static class Dialogs
             scrim.Post(() =>
             {
                 if (turned)
-                    Fill(isWide);
+                {
+                    buttons.RemoveAllViews();
+                    fill(buttons, isWide);
+                }
                 panel.RequestLayout();
             });
         };
         scrim.Tag = "dialog";
-        scrim.Click += (_, _) => { if (options.Length < 2) Close(root); };
+        scrim.Click += (_, _) => { if (dismiss) Close(root); };
         scrim.Alpha = 0;
         scrim.Animate()!.Alpha(1)!.SetDuration(140)!.Start();
         root.AddView(scrim, new FrameLayout.LayoutParams(Ui.Match, Ui.Match));
