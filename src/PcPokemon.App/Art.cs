@@ -10,7 +10,7 @@ namespace PcPokemon.App;
 public static class Art
 {
     private static readonly Android.Util.LruCache Cache = new(600);
-    private static readonly HashSet<string> Assets = [.. Application.Context.Assets!.List("spr")!.Select(z => "spr/" + z), .. Application.Context.Assets!.List("box")!.Select(z => "box/" + z), .. Application.Context.Assets!.List("ball")!.Select(z => "ball/" + z)];
+    private static readonly HashSet<string> Assets = [.. Application.Context.Assets!.List("spr")!.Select(z => "spr/" + z), .. Application.Context.Assets!.List("box")!.Select(z => "box/" + z), .. Application.Context.Assets!.List("ball")!.Select(z => "ball/" + z), .. Application.Context.Assets!.List("ribbon")!.Select(z => "ribbon/" + z)];
 
     private static Bitmap? Load(string name)
     {
@@ -46,6 +46,8 @@ public static class Art
     public static Bitmap? PokeBall => Load("ball/_ball4.png");
 
     public static Bitmap? Ball(PKM pk) => pk.Format < 3 ? null : Load($"ball/_ball{pk.Ball}.png");
+
+    public static Bitmap? Ribbon(string name) => Load($"ribbon/{name}.png");
 
     public static Bitmap? Sprite(PKM pk)
     {

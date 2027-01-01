@@ -8,6 +8,7 @@ App de Android que encuentra tus juegos de Pokémon, los abre en tu emulador y t
 - **Mis Pokémon**: busca en todas tus partidas y en el banco, dice qué especies te faltan y dónde aparecen, y cuáles pueden evolucionar por intercambio.
 - **Plan de Pokédex**: elige un juego y cada especie que le falta dice la vía más corta: evolucionar uno que tienes, traerlo de otra partida o capturarlo.
 - **Rutas de cintas**: elige un Pokémon y te muestra los juegos en orden de salida, uno por tarjeta; al tocarla se despliegan sus cintas y cómo conseguir cada una. Para los de Game Boy puedes elegir todos los juegos o solo los pasos oficiales; o elige el objetivo y te dice cuáles de los tuyos pueden reunir más. Con «Seguir esta ruta», la biblioteca te recuerda el próximo paso.
+- **Nivel 50 temporal**: al pasar un Pokémon puedes marcar que entre a nivel 50 (o al mínimo con el que siga siendo legal) para los retos que lo exigen. Al sacarlo con la app recupera su nivel y los movimientos que dejó en espera. Nunca sube a nadie, y el banco guarda siempre el nivel real.
 - **Diario** de cada Pokémon con los viajes que hizo desde la versión 1.6, y **parejas de crianza** de la misma partida con los movimientos huevo que heredaría la cría.
 - **Shiny Dex**, y **progreso y logros** de cada partida: medallas, Liga, Pokédex y unos 25 logros propios que se calculan leyendo la partida, sin escribir en ella.
 - **Guía** de EV, IV, mentas y traspasos, con los juegos que tienes primero.
@@ -22,7 +23,7 @@ Antes de cada cambio guarda una copia de las partidas. «Deshacer cambios» las 
 
 La biblioteca se abre con los últimos juegos encontrados y solo revisa sus carpetas. Si falta alguno, busca en todo el teléfono; también puedes pedirlo con el botón de buscar.
 
-«Guardar mis datos» lleva a un archivo el origen de cada Pokémon, su diario y tus rutas, para recuperarlos en otro teléfono. No incluye el banco ni su clave.
+«Guardar mis datos» lleva a un archivo el origen de cada Pokémon, su nivel real si está a nivel 50 temporal, su diario y tus rutas, para recuperarlos en otro teléfono. No incluye el banco ni su clave.
 
 ## Emuladores
 

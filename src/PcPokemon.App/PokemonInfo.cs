@@ -48,7 +48,7 @@ public static class PokemonInfo
             return Animate(dex);
 
         var entry = Panel(dex);
-        entry.AddView(Ui.Text(context, s.Species[pk.Species], 24, Ui.Ink, Ui.Pixel));
+        entry.AddView(Ui.Text(context, pk.IsNicknamed ? $"{s.Species[pk.Species]} «{pk.Nickname}»" : s.Species[pk.Species], 24, Ui.Ink, Ui.Pixel));
         var genus = Ui.Text(context, "", 15, Ui.InkSoft);
         entry.AddView(genus);
         var types = new LinearLayout(context) { Orientation = Orientation.Horizontal };
@@ -82,7 +82,11 @@ public static class PokemonInfo
         own.AddView(Title(context, "Este Pokémon"));
         var gender = pk.Gender switch { 0 => " ♂", 1 => " ♀", _ => "" };
         own.AddView(Ui.Text(context, $"{pk.Nickname}{gender}, nivel {pk.CurrentLevel}", 17, pk.Gender switch { 0 => Ui.Male, 1 => Ui.Female, _ => Ui.Ink }, Ui.BodyBold));
+        if (LevelLoan.GetRealLevel(pk) is { } real)
+            own.AddView(Ui.Text(context, $"Este nivel es temporal: recupera el {real} cuando lo saques con la app.", 16, Ui.Ink, Ui.BodyBold));
         own.AddView(Body(context, GetFacts(pk)));
+        if (pk.Format >= 3) // en Game Boy no existían
+            AddRibbons(own, pk);
         own.AddView(Title(context, "Movimientos"));
         own.AddView(Body(context, string.Join("\n", Enumerable.Range(0, 4).Select(pk.GetMove).Where(z => z != 0).Select(z => s.Move[z]))));
         own.AddView(Title(context, "Características"));
@@ -91,6 +95,52 @@ public static class PokemonInfo
         var la = new LegalityAnalysis(pk);
         own.AddView(Ui.Text(context, la.Valid ? "Todo en orden." : la.Report("es"), 15, la.Valid ? Ui.Ink : Ui.Alert));
         return Animate(dex);
+    }
+
+    /// <summary>Un botón que despliega sus cintas ahí mismo.</summary>
+    private static void AddRibbons(LinearLayout own, PKM pk)
+    {
+        var context = own.Context!;
+        var ribbons = Ribbons.Of(pk);
+        if (ribbons.Count == 0)
+        {
+            own.AddView(Body(context, "Aún no tiene cintas."));
+            return;
+        }
+        var list = new LinearLayout(context) { Orientation = Orientation.Vertical, Visibility = ViewStates.Gone };
+        Button button = null!;
+        button = Ui.Button(context, GetLabel(false), Ui.Hand, Ui.Ink, () =>
+        {
+            bool open = list.Visibility != ViewStates.Visible;
+            if (list.ChildCount == 0)
+                Fill();
+            list.Visibility = open ? ViewStates.Visible : ViewStates.Gone;
+            button.Text = GetLabel(open);
+        });
+        var p = Ui.Size(Ui.Match, Ui.Dp(48));
+        p.SetMargins(0, Ui.Dp(10), 0, Ui.Dp(4));
+        own.AddView(button, p);
+        own.AddView(list);
+
+        string GetLabel(bool open) => $"{(open ? "Ocultar" : "Ver")} sus cintas ({ribbons.Count})";
+
+        void Fill()
+        {
+            foreach (var ribbon in ribbons)
+            {
+                var row = new LinearLayout(context) { Orientation = Orientation.Horizontal };
+                row.SetGravity(GravityFlags.CenterVertical);
+                row.SetPadding(0, Ui.Dp(4), 0, Ui.Dp(4));
+                var image = new ImageView(context);
+                if (Art.Ribbon(ribbon.Sprite) is { } sprite)
+                    image.SetImageDrawable(Ui.Sharp(sprite));
+                row.AddView(image, Ui.Size(Ui.Dp(40), Ui.Dp(40)));
+                var name = Body(context, ribbon.Name);
+                name.SetPadding(Ui.Dp(12), 0, 0, 0);
+                row.AddView(name, Ui.Size(0, Ui.Wrap, 1));
+                list.AddView(row, Ui.Size(Ui.Match, Ui.Wrap));
+            }
+        }
     }
 
     /// <summary>La tapa se despliega hacia abajo, como al abrir la Pokédex.</summary>

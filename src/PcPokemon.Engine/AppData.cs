@@ -11,7 +11,7 @@ namespace PcPokemon.Engine;
 /// </summary>
 public static partial class AppData
 {
-    private const string Passports = "origen/", Travels = "diario.jsonl", Marks = "marcas.json";
+    private const string Passports = "origen/", Travels = "diario.jsonl", Marks = "marcas.json", Levels = "niveles.json";
     private const int MaxEntries = 50_000, MaxText = 8 << 20, MaxPokemon = 1024;
 
     public static void Export(Stream output, IReadOnlyDictionary<string, string> marks)
@@ -21,6 +21,7 @@ public static partial class AppData
             Write(Passports + Path.GetFileName(path), File.ReadAllBytes(path));
         if (File.Exists(Diary.Path))
             Write(Travels, File.ReadAllBytes(Diary.Path));
+        Write(Levels, JsonSerializer.SerializeToUtf8Bytes(LevelLoan.All()));
         Write(Marks, JsonSerializer.SerializeToUtf8Bytes(marks));
 
         void Write(string name, byte[] data)
@@ -69,11 +70,25 @@ public static partial class AppData
             added++;
         }
 
+        if (zip.GetEntry(Levels) is { } levels)
+        {
+            Dictionary<string, Loan?> loans;
+            try { loans = JsonSerializer.Deserialize<Dictionary<string, Loan?>>(Read(levels, MaxText)) ?? []; }
+            catch (JsonException) { throw new InvalidDataException("los niveles están dañados."); }
+            var mine = LevelLoan.All();
+            var valid = loans.Where(z => !mine.ContainsKey(z.Key) && PassportName().IsMatch(z.Key) && IsLoan(z.Value)).ToDictionary();
+            rejected += loans.Count(z => !mine.ContainsKey(z.Key)) - valid.Count;
+            LevelLoan.Apply(valid);
+        }
+
         var known = Diary.All().ToHashSet();
         var fresh = travels.Split('\n').Select(Diary.Parse).OfType<DiaryEntry>().Where(known.Add).ToList();
         Diary.Append(fresh);
         return (added, fresh.Count, rejected, marks.Where(z => IsMark(z.Key) && z.Key.Length < 200 && z.Value is { Length: < 200 }).ToDictionary());
     }
+
+    private static bool IsLoan(Loan? loan) => loan is { Moves: { Length: <= 4 } moves, Species: > 0 and <= (ushort)Species.MAX_COUNT }
+        && loan.Entered < loan.Real && loan.Real <= 1_640_000 && moves.All(z => z is { Old: > 0, PPUps: >= 0 and <= 3 });
 
     /// <summary>El tamaño que declara un .zip puede ser falso: se corta al leer.</summary>
     private static byte[] Read(ZipArchiveEntry entry, int max)

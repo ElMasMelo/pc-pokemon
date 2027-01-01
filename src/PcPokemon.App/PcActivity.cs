@@ -300,10 +300,7 @@ public class PcActivity : Activity
         int start = target.BoxStart;
         _busy = true;
         Say("Comprobando quiénes pueden pasar…");
-        BatchOutcome? outcome = null;
-        string? error = null;
-        try { outcome = await Task.Run(() => TradeService.MoveMany(source.Open?.Save, source.Bank ?? target.Bank, slots, target.Open?.Save, start)); }
-        catch (Exception ex) { error = $"No se pudo preparar: {ex.Message}"; }
+        var (outcome, error) = await Task.Run(() => Prepare(false));
         _busy = false;
         if (IsDestroyed)
             return;
@@ -317,8 +314,32 @@ public class PcActivity : Activity
         }
         int count = outcome.Moved.Count;
         var question = $"¿Pasar {count} Pokémon {(target.Bank is null ? "a" : "al")} {target.Title}?";
-        List<string> warnings = [.. outcome.Warnings.Count == 0 ? (string[])[] : [Shorten(outcome.Warnings)], .. stay.Length == 0 ? (string[])[] : [stay]];
-        Confirm(question, warnings, source, target, () => Commit(source, target, outcome.Source, outcome.Dest, outcome.Moved, null, [], count == 1 ? "1 Pokémon movido y guardado." : $"{count} Pokémon movidos y guardados."));
+        Confirm(question, GetNotes(outcome), source, target, () => Commit(source, target, outcome.Source, outcome.Dest, outcome.Moved, null, [], outcome.Loans, count == 1 ? "1 Pokémon movido y guardado." : $"{count} Pokémon movidos y guardados."),
+            GetLowerText([.. outcome.Moved.Select(z => z.Pokemon)], target), lower =>
+            {
+                var (next, problem) = Prepare(lower);
+                if (next?.Moved.Count != count)
+                    return [problem ?? "No se puede con estos Pokémon."];
+                outcome = next;
+                return GetNotes(next);
+            });
+
+        (BatchOutcome? Outcome, string? Error) Prepare(bool lower)
+        {
+            try { return (TradeService.MoveMany(source.Open?.Save, source.Bank ?? target.Bank, slots, target.Open?.Save, start, lower), null); }
+            catch (Exception ex) { return (null, $"No se pudo preparar: {ex.Message}"); }
+        }
+
+        string[] GetNotes(BatchOutcome result) => [.. result.Warnings.Count == 0 ? (string[])[] : [Shorten(result.Warnings)], .. stay.Length == 0 ? (string[])[] : [stay]];
+    }
+
+    /// <returns>Texto de la casilla, o null si nadie pasa de 50 o van al banco, que guarda siempre el nivel real.</returns>
+    private static string? GetLowerText(IReadOnlyList<PKM> arriving, PcPane target)
+    {
+        var high = target.Bank is null ? arriving.Where(z => !z.IsEgg && z.CurrentLevel > LevelLoan.Level).ToList() : [];
+        return high.Count == 0 ? null
+            : arriving.Count == 1 ? $"Que entre a nivel {LevelLoan.Level}\nRecuperará su nivel {high[0].CurrentLevel} cuando lo saques con la app."
+            : $"Que entren a nivel {LevelLoan.Level} los que lo pasan\nRecuperarán el suyo cuando los saques con la app.";
     }
 
     private static string Shorten(IReadOnlyList<string> lines) => string.Join("\n", lines.Take(6)) + (lines.Count > 6 ? $"\ny {lines.Count - 6} más" : "");
@@ -456,7 +477,8 @@ public class PcActivity : Activity
 
     private void Hold(PcPane pane, SlotView view)
     {
-        _held = (pane, view.Slot, view.Pokemon!);
+        // Si estaba a nivel 50 temporal, viaja ya con el suyo.
+        _held = (pane, view.Slot, pane.Bank is null ? LevelLoan.Restore(view.Pokemon!) : view.Pokemon!);
         MarkTargets();
     }
 
@@ -501,7 +523,7 @@ public class PcActivity : Activity
         {
             bool ok = own.Allowed && !locked && trading == occupant is not null;
             if (ok && trading)
-                ok = await Task.Run(() => TransferRules.Check(occupant!, held.Pane.Save).Allowed);
+                ok = await Task.Run(() => TransferRules.Check(LevelLoan.Restore(occupant!), held.Pane.Save).Allowed);
             if (checking.IsCancellationRequested)
                 return;
             view.SetState(ok ? SlotState.Valid : SlotState.Invalid);
@@ -511,13 +533,13 @@ public class PcActivity : Activity
     private static TransferCheck CheckEntry(PKM pk, PcPane target) => target.Bank is null ? TransferRules.Check(pk, target.Save)
         : TransferRules.GetLeaveError(pk) is { } error ? TransferCheck.Blocked(error) : new(pk, null, []);
 
-    private static TradeOutcome Prepare(PcPane source, Slot from, PcPane target, Slot to, bool trading)
+    private static TradeOutcome Prepare(PcPane source, Slot from, PcPane target, Slot to, bool trading, bool lower)
     {
         if (target.Bank is { } bank)
             return bank.IsLocked(to.Index) || bank.Get(to.Index) is not null ? new(null, null, "Suéltalo en una casilla vacía del banco.", [], []) : TradeService.Deposit(source.Save, from, bank);
         if (source.Bank is not null)
-            return TradeService.Withdraw(source.Bank.Get(from.Index)!, target.Save, to);
-        return trading ? TradeService.Trade(source.Save, from, target.Save, to) : TradeService.Transfer(source.Save, from, target.Save, to);
+            return TradeService.Withdraw(source.Bank.Get(from.Index)!, target.Save, to, lower);
+        return trading ? TradeService.Trade(source.Save, from, target.Save, to, lower) : TradeService.Transfer(source.Save, from, target.Save, to, lower);
     }
 
     private async void DropOn(PcPane target, SlotView view)
@@ -526,11 +548,7 @@ public class PcActivity : Activity
         var (source, slot, trading) = (held.Pane, view.Slot, _trading);
         Release();
         _busy = true;
-        var outcome = await Task.Run(() =>
-        {
-            try { return Prepare(source, held.Slot, target, slot, trading); }
-            catch (Exception ex) { return new TradeOutcome(null, null, $"PKHeX no pudo convertirlo: {ex.Message}", [], []); }
-        });
+        var outcome = await Task.Run(() => TryPrepare(false));
         _busy = false;
         if (IsDestroyed)
             return;
@@ -543,31 +561,85 @@ public class PcActivity : Activity
 
         var name = held.Pokemon.IsEgg ? "el huevo" : held.Pokemon.Nickname;
         var question = trading ? $"¿Cambiar a {name} por {view.Pokemon!.Nickname}?" : $"¿Pasar a {name} {(target.Bank is null ? "a" : "al")} {target.Title}?";
-        var incoming = view.Pokemon;
-        Confirm(question, outcome.Warnings, source, target, () => Commit(source, target, outcome.Source, outcome.Dest, [(held.Slot, slot.Index, held.Pokemon)], incoming, outcome.Evolutions, incoming is null ? "Traspaso hecho y guardado." : "Intercambio hecho y guardado."));
+        var incoming = view.Pokemon is { } other ? LevelLoan.Restore(other) : null;
+        PKM[] arriving = [held.Pokemon, .. incoming is null ? (PKM[])[] : [incoming]];
+        Confirm(question, outcome.Warnings, source, target, () => Commit(source, target, outcome.Source, outcome.Dest, [(held.Slot, slot.Index, held.Pokemon)], incoming, outcome.Evolutions, outcome.Loans, incoming is null ? "Traspaso hecho y guardado." : "Intercambio hecho y guardado."),
+            GetLowerText(arriving, target), lower =>
+            {
+                var next = TryPrepare(lower);
+                if (!next.Success)
+                    return [next.Error!];
+                outcome = next;
+                return [.. next.Warnings];
+            });
+
+        TradeOutcome TryPrepare(bool lower)
+        {
+            try { return Prepare(source, held.Slot, target, slot, trading, lower); }
+            catch (Exception ex) { return new TradeOutcome(null, null, $"PKHeX no pudo convertirlo: {ex.Message}", [], []); }
+        }
     }
 
-    private void Confirm(string question, IReadOnlyList<string> notes, PcPane source, PcPane target, Action yes)
+    /// <param name="lowerText">Texto de la casilla de nivel 50, o null si no hace falta.</param>
+    /// <param name="prepare">Vuelve a calcular el traspaso con o sin nivel 50 y devuelve los avisos.</param>
+    private void Confirm(string question, IReadOnlyList<string> notes, PcPane source, PcPane target, Action yes, string? lowerText, Func<bool, string[]> prepare)
     {
         Sfx.Play("drop");
         var body = new LinearLayout(this) { Orientation = Orientation.Vertical };
         body.AddView(Ui.Text(this, question, 20, Ui.Ink, Ui.Pixel));
         // M64Plus reanuda solo su autoguardado al abrir un juego, y ese estado es anterior al cambio.
         bool resumes = new[] { source, target }.Any(z => (z.Open?.File as GameFile)?.Path.Contains("/GameData/") == true);
-        string[] warnings = [.. notes, .. resumes ? ["M64Plus: después del cambio abre el juego desde su propia lista con «Iniciar», no con «Reanudar», o se perderá el Pokémon."] : (string[])[]];
-        foreach (var warning in warnings)
+        string[] fixedNotes = [.. resumes ? ["M64Plus: después del cambio abre el juego desde su propia lista con «Iniciar», no con «Reanudar», o se perderá el Pokémon."] : (string[])[]];
+        var lines = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        Fill(notes);
+        var pending = Task.CompletedTask;
+        if (lowerText is not null)
         {
-            var line = Ui.Text(this, warning, 16, Ui.Alert, Ui.BodyBold);
-            line.SetPadding(0, Ui.Dp(8), 0, 0);
-            body.AddView(line);
+            var check = new CheckBox(this) { Text = lowerText, Typeface = Ui.Body };
+            check.SetTextSize(Android.Util.ComplexUnitType.Sp, 16);
+            check.SetTextColor(Ui.Ink);
+            check.ButtonTintList = Android.Content.Res.ColorStateList.ValueOf(Casing.App.Case);
+            check.SetMinHeight(Ui.Dp(48));
+            check.CheckedChange += (_, e) => pending = Recalculate(check, e.IsChecked);
+            var p = Ui.Size(Ui.Match, Ui.Wrap);
+            p.TopMargin = Ui.Dp(8);
+            body.AddView(check, p);
         }
+        body.AddView(lines);
         var note = Ui.Text(this, (WithBank ? "Cierra el juego" : "Cierra los dos juegos") + " en el emulador antes de seguir y, al volver, no cargues un estado guardado anterior: desharía el cambio.", 15, Ui.InkSoft);
         note.SetPadding(0, Ui.Dp(8), 0, 0);
         body.AddView(note);
-        Dialogs.Show(Root, body, ("No", null), ("Sí", yes));
+        Dialogs.Show(Root, body, ("No", null), ("Sí", Accept));
+
+        void Fill(IEnumerable<string> texts)
+        {
+            lines.RemoveAllViews();
+            foreach (var warning in texts.Concat(fixedNotes))
+            {
+                var line = Ui.Text(this, warning, 16, Ui.Alert, Ui.BodyBold);
+                line.SetPadding(0, Ui.Dp(8), 0, 0);
+                lines.AddView(line);
+            }
+        }
+
+        async Task Recalculate(CheckBox check, bool lower)
+        {
+            check.Enabled = false; // un cálculo a la vez
+            Fill(await Task.Run(() => prepare(lower)));
+            check.Enabled = true;
+        }
+
+        async void Accept()
+        {
+            _busy = true;
+            await pending; // pudo marcar la casilla y aceptar enseguida
+            _busy = false;
+            if (!IsDestroyed)
+                yes();
+        }
     }
 
-    private async void Commit(PcPane source, PcPane target, SaveFile? newSource, SaveFile? newTarget, IReadOnlyList<(Slot From, int To, PKM Pokemon)> moved, PKM? incoming, IReadOnlyList<Evolution> evolutions, string done)
+    private async void Commit(PcPane source, PcPane target, SaveFile? newSource, SaveFile? newTarget, IReadOnlyList<(Slot From, int To, PKM Pokemon)> moved, PKM? incoming, IReadOnlyList<Evolution> evolutions, IReadOnlyDictionary<string, Loan?> loans, string done)
     {
         _busy = true;
         Say("Guardando… No cierres la app.");
@@ -582,8 +654,14 @@ public class PcActivity : Activity
                 var title = incoming is not null ? $"{Name(moved[0].Pokemon)} por {Name(incoming)}: {source.Title} y {target.Title}"
                     : $"{(moved.Count == 1 ? Name(moved[0].Pokemon) : $"{moved.Count} Pokémon")}: de {source.Title} a {target.Title}";
                 // Las dos copias se guardan juntas: el guardado avisa una vez por partida y basta la primera.
-                void Backup(string _, byte[] data) => change ??= Vault.History.Record(title, [.. games.Select(z => (Vault.Describe((GameFile)z.Open!.File, z.Title), z.Open.Original))],
-                    target.Bank is null ? [] : moved.Select(z => BankItem.Of(z.Pokemon)), source.Bank is null ? [] : moved.Select(z => BankItem.Of(z.Pokemon)));
+                void Backup(string _, byte[] data)
+                {
+                    if (change is not null)
+                        return;
+                    change = Vault.History.Record(title, [.. games.Select(z => (Vault.Describe((GameFile)z.Open!.File, z.Title), z.Open.Original))],
+                        target.Bank is null ? [] : moved.Select(z => BankItem.Of(z.Pokemon)), source.Bank is null ? [] : moved.Select(z => BankItem.Of(z.Pokemon)), loans.Keys);
+                    LevelLoan.Apply(loans); // antes que las partidas: si se corta, el nivel real ya está a salvo
+                }
                 var failure = target.Bank is not null ? SaveTransaction.CommitDeposit(source.Open!, newSource!, target.Bank, [.. moved.Select(z => (z.To, z.Pokemon))], Backup)
                     : source.Bank is not null ? SaveTransaction.CommitWithdraw(source.Bank, moved.Select(z => z.From.Index), target.Open!, newTarget!, Backup)
                     : SaveTransaction.Commit(source.Open!, newSource!, target.Open!, newTarget!, Backup);
@@ -593,7 +671,10 @@ public class PcActivity : Activity
                     Vault.History.Prune();
                 }
                 else if (change is not null && games.All(z => z.Open!.File.Read().AsSpan().SequenceEqual(z.Open.Original)))
+                {
+                    LevelLoan.Apply(change.Loans!);
                     Vault.History.Delete(change); // no cambió nada: no hay nada que deshacer
+                }
                 // Se muestra lo que quedó escrito, no lo que se quería escribir.
                 reloaded = [.. games.Select(z => OpenGame(z.Game!))];
                 return failure;

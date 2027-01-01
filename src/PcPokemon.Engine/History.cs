@@ -17,8 +17,9 @@ public sealed record BankItem(string Name, byte[] Data)
 }
 
 /// <summary>Un cambio guardado: cómo estaba cada partida antes y qué entró o salió del banco.</summary>
+/// <param name="Loans">Registros de nivel como estaban antes; null en cambios de la 1.9 o anterior.</param>
 /// <param name="Legacy">Copia de la versión 1.2 o anterior: no se sabe si participó el banco.</param>
-public sealed record Change(string Id, DateTime Date, string Title, SavedFile[] Files, BankItem[] Added, BankItem[] Removed, bool Legacy = false);
+public sealed record Change(string Id, DateTime Date, string Title, SavedFile[] Files, BankItem[] Added, BankItem[] Removed, bool Legacy = false, IReadOnlyDictionary<string, Loan?>? Loans = null);
 
 /// <summary>
 /// Copias de seguridad agrupadas por cambio. Devolver una sola partida duplicaría o perdería Pokémon,
@@ -64,7 +65,7 @@ public sealed class History(string folder)
     }
 
     /// <summary>Guarda el estado anterior. Hay que llamarlo antes de escribir nada.</summary>
-    public Change Record(string title, IReadOnlyList<(SavedFile File, byte[] Data)> files, IEnumerable<BankItem> added, IEnumerable<BankItem> removed)
+    public Change Record(string title, IReadOnlyList<(SavedFile File, byte[] Data)> files, IEnumerable<BankItem> added, IEnumerable<BankItem> removed, IEnumerable<string>? loans = null)
     {
         var id = $"{DateTime.Now:yyyy-MM-dd HH-mm-ss-fff}";
         if (List().LastOrDefault()?.Id is { } last && string.CompareOrdinal(id, last) <= 0)
@@ -78,7 +79,7 @@ public sealed class History(string folder)
             if (!File.ReadAllBytes(path).AsSpan().SequenceEqual(files[i].Data))
                 throw new IOException("La copia de seguridad quedó incompleta.");
         }
-        var change = new Change(id, DateTime.Now, title, saved, [.. added], [.. removed]);
+        var change = new Change(id, DateTime.Now, title, saved, [.. added], [.. removed], Loans: LevelLoan.Snapshot(loans ?? []));
         File.WriteAllBytes(Path.Combine(folder, id, Index), JsonSerializer.SerializeToUtf8Bytes(change));
         return change;
     }
@@ -113,6 +114,8 @@ public sealed class History(string folder)
         }
 
         var files = new List<(SavedFile File, ISaveSource Source, byte[] Now, byte[] Before)>();
+        // Igual que con las partidas: de cada registro vale el estado más antiguo.
+        var loans = plan.SelectMany(z => z.Loans ?? new Dictionary<string, Loan?>()).DistinctBy(z => z.Key).ToDictionary();
         Change record;
         try
         {
@@ -129,13 +132,14 @@ public sealed class History(string folder)
             remove.RemoveAll(z => !bank.Contains(z));
             if (add.Exists(z => !Bank.IsTrusted(z)))
                 return "El registro de un Pokémon del banco fue modificado. No se cambió nada.";
-            record = Record($"Deshacer {change.Title}", [.. files.Select(z => (z.File, z.Now))], add, remove);
+            record = Record($"Deshacer {change.Title}", [.. files.Select(z => (z.File, z.Now))], add, remove, loans.Keys);
         }
         catch (Exception ex) { return $"No se cambió nada: {ex.Message}"; }
 
         var placed = new List<int>();
         try
         {
+            LevelLoan.Apply(loans);
             foreach (var item in add)
             {
                 int slot = bank.GetFirstFree();
@@ -152,6 +156,7 @@ public sealed class History(string folder)
                 foreach (var (_, source, now, _) in files)
                     SaveTransaction.Write(source, now);
                 placed.ForEach(bank.Remove);
+                LevelLoan.Apply(record.Loans!);
                 Delete(record);
             }
             catch (Exception) { return $"Falló a medias y no se pudo dejar como estaba. Vuelve a intentarlo desde «Deshacer cambios». {ex.Message}"; }

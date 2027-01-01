@@ -68,7 +68,7 @@ public static class Journey
             Ribbon("Cinta Artista", "Gana un concurso de nivel experto en Ciudad Calagua con muy buena puntuación y acepta que cuelguen su cuadro en el museo.", GoalKind.Contest, z => z is IRibbonSetCommon3 { RibbonArtist: true }),
             new("Cintas Ganador y Victoria", "Torre Batalla: supera una racha de 56 combates, una vez en nivel 50 y otra en nivel 100 o abierto.", GoalKind.Battle, 2, GetTower3, CanFight),
             Effort("en el mercado de Ciudad Portual"),
-        ], "Haz la cinta Ganador antes de que pase del nivel 50: después ya no puede entrar a ese desafío."),
+        ], "Haz la cinta Ganador antes de que pase del nivel 50: después ya no puede entrar a ese desafío. Si ya pasó, al llevarlo allí marca «Que entre a nivel 50»."),
         new("Rojo Fuego y Verde Hoja", "2004", FR, [FR, LG], [Champion("Kanto")], "Es la misma cinta Campeón de Hoenn: si ya la tiene, no hace falta repetirla."),
         new("Colosseum y XD", "2003 a 2005", XD, [COLO, XD],
         [

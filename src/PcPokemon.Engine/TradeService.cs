@@ -10,11 +10,16 @@ public sealed record Evolution(ushort FromSpecies, byte FromForm, PKM Result);
 public sealed record TradeOutcome(SaveFile? Source, SaveFile? Dest, string? Error, IReadOnlyList<string> Warnings, IReadOnlyList<Evolution> Evolutions)
 {
     public bool Success => Error is null;
+    /// <summary>Registros de nivel que cambian al guardar; ver <see cref="LevelLoan"/>.</summary>
+    public IReadOnlyDictionary<string, Loan?> Loans { get; init; } = new Dictionary<string, Loan?>();
     internal static TradeOutcome Fail(string error) => new(null, null, error, [], []);
 }
 
 /// <summary>Resultado de mover varios: las partidas traen ya todos los que sí pudieron pasar.</summary>
-public sealed record BatchOutcome(SaveFile? Source, SaveFile? Dest, IReadOnlyList<(Slot From, int To, PKM Pokemon)> Moved, IReadOnlyList<string> Rejected, IReadOnlyList<string> Warnings);
+public sealed record BatchOutcome(SaveFile? Source, SaveFile? Dest, IReadOnlyList<(Slot From, int To, PKM Pokemon)> Moved, IReadOnlyList<string> Rejected, IReadOnlyList<string> Warnings)
+{
+    public IReadOnlyDictionary<string, Loan?> Loans { get; init; } = new Dictionary<string, Loan?>();
+}
 
 public static class TradeService
 {
@@ -22,68 +27,75 @@ public static class TradeService
 
     public static PKM Get(SaveFile sav, Slot slot) => slot.Party ? sav.GetPartySlotAtIndex(slot.Index) : sav.GetBoxSlotAtIndex(slot.Index);
 
+    /// <summary>El Pokémon como sale de su partida: si estaba a nivel 50 temporal, ya con el suyo.</summary>
+    public static PKM GetLeaving(SaveFile sav, Slot slot) => LevelLoan.Restore(Get(sav, slot));
+
     /// <summary>En Let's Go el equipo son punteros a la caja; se opera solo desde la caja.</summary>
     public static bool HasParty(SaveFile sav) => sav.HasParty && sav is not SAV7b;
 
     /// <summary>Mueve un Pokémon a una casilla vacía. No evoluciona.</summary>
-    public static TradeOutcome Transfer(SaveFile source, Slot from, SaveFile dest, Slot to)
+    /// <param name="lower">Que entre a nivel 50 si tiene más.</param>
+    public static TradeOutcome Transfer(SaveFile source, Slot from, SaveFile dest, Slot to, bool lower = false)
     {
         if (GetLockError(source, from) is { } locked)
             return TradeOutcome.Fail(locked);
         if (Get(dest, to).Species != 0 || GetLockError(dest, to) is not null)
             return TradeOutcome.Fail("Para traspasar, suéltalo en una casilla vacía.");
 
-        var check = TransferRules.Check(Get(source, from), dest);
+        var pk = GetLeaving(source, from);
+        var (check, loan) = LevelLoan.Enter(pk, dest, lower);
         if (!check.Allowed)
             return TradeOutcome.Fail(check.Error!);
 
-        Passport.Save(Get(source, from), check.Pokemon!);
+        Passport.Save(pk, check.Pokemon!);
         var (a, b) = (Copy(source), Copy(dest));
         Place(b, to, check.Pokemon!);
         Take(a, from);
-        return Finish(source, a, dest, b, check.Warnings, []);
+        return Finish(source, a, dest, b, check.Warnings, []) with { Loans = GetLoans((pk, null), (check.Pokemon!, loan)) };
     }
 
     /// <summary>Saca un Pokémon hacia el banco, que lo guarda tal cual. El resultado solo trae la partida de origen.</summary>
     public static TradeOutcome Deposit(SaveFile source, Slot from, Bank bank)
     {
-        if ((GetLockError(source, from) ?? TransferRules.GetLeaveError(Get(source, from))) is { } error)
+        var pk = GetLeaving(source, from);
+        if ((GetLockError(source, from) ?? TransferRules.GetLeaveError(pk)) is { } error)
             return TradeOutcome.Fail(error);
-        if (bank.Contains(BankItem.Of(Get(source, from))))
+        if (bank.Contains(BankItem.Of(pk)))
             return TradeOutcome.Fail(Bank.Repeated);
         var a = Copy(source);
         Take(a, from);
-        return LosesParty(source, a) ? TradeOutcome.Fail(NoFighters) : new(a, null, null, [], []);
+        return LosesParty(source, a) ? TradeOutcome.Fail(NoFighters) : new(a, null, null, [], []) { Loans = GetLoans((pk, null)) };
     }
 
     /// <summary>Trae un Pokémon del banco. El resultado solo trae la partida de destino.</summary>
-    public static TradeOutcome Withdraw(PKM pk, SaveFile dest, Slot to)
+    public static TradeOutcome Withdraw(PKM pk, SaveFile dest, Slot to, bool lower = false)
     {
         if (Get(dest, to).Species != 0 || GetLockError(dest, to) is not null)
             return TradeOutcome.Fail("Para traspasar, suéltalo en una casilla vacía.");
-        var check = TransferRules.Check(pk, dest);
+        var (check, loan) = LevelLoan.Enter(pk, dest, lower);
         if (!check.Allowed)
             return TradeOutcome.Fail(check.Error!);
         Passport.Save(pk, check.Pokemon!);
         var b = Copy(dest);
         Place(b, to, check.Pokemon!);
-        return new(null, b, null, check.Warnings, []);
+        return new(null, b, null, check.Warnings, []) { Loans = GetLoans((check.Pokemon!, loan)) };
     }
 
     /// <summary>Mueve varios de una vez a las primeras casillas libres. Los que no pueden pasar se quedan donde están.</summary>
     /// <param name="source">null si salen del banco.</param>
     /// <param name="dest">null si van al banco.</param>
     /// <param name="start">Casilla desde la que se busca sitio.</param>
-    public static BatchOutcome MoveMany(SaveFile? source, Bank? bank, IEnumerable<Slot> slots, SaveFile? dest, int start)
+    public static BatchOutcome MoveMany(SaveFile? source, Bank? bank, IEnumerable<Slot> slots, SaveFile? dest, int start, bool lower = false)
     {
         var moved = new List<(Slot From, int To, PKM Pokemon)>();
         int before = Count(source), held = Count(dest);
         List<string> rejected = [], warnings = [];
+        var loans = new Dictionary<string, Loan?>();
         int next = start;
         // Al sacar uno del equipo los siguientes se corren: se empieza por el final.
         foreach (var slot in slots.OrderBy(z => z.Party).ThenBy(z => z.Party ? -z.Index : z.Index))
         {
-            var pk = source is null ? bank!.Get(slot.Index)! : Get(source, slot);
+            var pk = source is null ? bank!.Get(slot.Index)! : GetLeaving(source, slot);
             int to = dest is null ? bank!.GetFirstFree(next) : FindFree(dest, next);
             if (to < 0)
             {
@@ -94,7 +106,7 @@ public static class TradeService
             try
             {
                 result = dest is null ? moved.Exists(z => Bank.AreEqual(z.Pokemon, pk)) ? TradeOutcome.Fail(Bank.Repeated) : Deposit(source!, slot, bank!)
-                    : source is null ? Withdraw(pk, dest, new(false, to)) : Transfer(source, slot, dest, new(false, to));
+                    : source is null ? Withdraw(pk, dest, new(false, to), lower) : Transfer(source, slot, dest, new(false, to), lower);
             }
             catch (Exception ex) { result = TradeOutcome.Fail($"PKHeX no pudo convertirlo: {ex.Message}"); }
             if (!result.Success)
@@ -104,12 +116,14 @@ public static class TradeService
             }
             (source, dest) = (result.Source ?? source, result.Dest ?? dest);
             warnings.AddRange(result.Warnings.Select(z => $"{Name(pk)}: {z}"));
+            foreach (var (key, loan) in result.Loans)
+                loans[key] = loan;
             moved.Add((slot, to, pk));
             next = to + 1;
         }
         if ((source is not null && Count(source) != before - moved.Count) || (dest is not null && Count(dest) != held + moved.Count))
             throw new InvalidDataException("el recuento de Pokémon no coincide, así que no se movió nada.");
-        return new(source, dest, moved, rejected, warnings);
+        return new(source, dest, moved, rejected, warnings) { Loans = loans };
     }
 
     /// <summary>En Stadium, Clone pierde lo colocado en las cajas hasta que la partida se escribe.</summary>
@@ -149,18 +163,18 @@ public static class TradeService
     }
 
     /// <summary>Intercambia dos Pokémon y aplica las evoluciones por intercambio.</summary>
-    public static TradeOutcome Trade(SaveFile left, Slot leftSlot, SaveFile right, Slot rightSlot)
+    public static TradeOutcome Trade(SaveFile left, Slot leftSlot, SaveFile right, Slot rightSlot, bool lower = false)
     {
         if ((GetLockError(left, leftSlot) ?? GetLockError(right, rightSlot)) is { } locked)
             return TradeOutcome.Fail(locked);
 
-        var (pkL, pkR) = (Get(left, leftSlot), Get(right, rightSlot));
+        var (pkL, pkR) = (GetLeaving(left, leftSlot), GetLeaving(right, rightSlot));
         if (pkL.Species == 0 || pkR.Species == 0)
             return TradeOutcome.Fail("Para intercambiar, suéltalo sobre otro Pokémon.");
-        var toRight = TransferRules.Check(pkL, right);
+        var (toRight, loanR) = LevelLoan.Enter(pkL, right, lower);
         if (!toRight.Allowed)
             return TradeOutcome.Fail($"{Name(pkL)}: {toRight.Error}");
-        var toLeft = TransferRules.Check(pkR, left);
+        var (toLeft, loanL) = LevelLoan.Enter(pkR, left, lower);
         if (!toLeft.Allowed)
             return TradeOutcome.Fail($"{Name(pkR)}: {toLeft.Error}");
 
@@ -174,7 +188,21 @@ public static class TradeService
         Set(a, leftSlot, toLeft.Pokemon!);
         Set(b, rightSlot, toRight.Pokemon!);
         string[] warnings = [.. toRight.Warnings.Select(z => $"{Name(pkL)}: {z}"), .. toLeft.Warnings.Select(z => $"{Name(pkR)}: {z}")];
-        return Finish(left, a, right, b, warnings, evolutions);
+        return Finish(left, a, right, b, warnings, evolutions) with { Loans = GetLoans((pkL, null), (pkR, null), (toRight.Pokemon!, loanR), (toLeft.Pokemon!, loanL)) };
+    }
+
+    /// <summary>El que sale cierra su registro; el que entra abre uno o borra el que hubiera quedado de otra vez.</summary>
+    private static Dictionary<string, Loan?> GetLoans(params (PKM Pokemon, Loan? Loan)[] entries)
+    {
+        var all = LevelLoan.All();
+        var result = new Dictionary<string, Loan?>();
+        foreach (var (pk, loan) in entries)
+        {
+            var key = LevelLoan.KeyOf(pk);
+            if (loan is not null || all.ContainsKey(key))
+                result[key] = loan;
+        }
+        return result;
     }
 
     private static string Name(PKM pk) => GameInfo.Strings.Species[pk.Species];

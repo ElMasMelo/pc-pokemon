@@ -495,7 +495,7 @@ public class LibraryActivity : Activity
     }
 
     private void ShowCopies() => Dialogs.Show(_root,
-        "Tus datos son el origen de cada Pokémon, su diario, lo que marcaste en las rutas y la ruta que sigues. Guárdalos antes de cambiar de teléfono o desinstalar la app.",
+        "Tus datos son el origen de cada Pokémon, el nivel real de los que están a 50, su diario, lo que marcaste en las rutas y la ruta que sigues. Guárdalos antes de cambiar de teléfono o desinstalar la app.",
         ("Cancelar", null), ("Recuperar mis datos", () => StartActivityForResult(new Intent(Intent.ActionOpenDocument).AddCategory(Intent.CategoryOpenable)!.SetType("*/*")!
             .PutExtra(Android.Provider.DocumentsContract.ExtraInitialUri, Android.Provider.DocumentsContract.BuildDocumentUri("com.android.externalstorage.documents", "primary:Documents")), ImportRequest)),
         ("Guardar mis datos", () => StartActivityForResult(new Intent(Intent.ActionCreateDocument).AddCategory(Intent.CategoryOpenable)!.SetType("application/zip")!
