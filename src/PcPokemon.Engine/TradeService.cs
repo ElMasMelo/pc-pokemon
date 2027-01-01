@@ -34,6 +34,7 @@ public static class TradeService
         if (!check.Allowed)
             return TradeOutcome.Fail(check.Error!);
 
+        Passport.Save(Get(source, from), check.Pokemon!);
         var (a, b) = (source.Clone(), dest.Clone());
         Place(b, to, check.Pokemon!);
         Take(a, from);
@@ -58,6 +59,7 @@ public static class TradeService
         var check = TransferRules.Check(pk, dest);
         if (!check.Allowed)
             return TradeOutcome.Fail(check.Error!);
+        Passport.Save(pk, check.Pokemon!);
         var b = dest.Clone();
         Place(b, to, check.Pokemon!);
         return new(null, b, null, check.Warnings, []);
@@ -94,6 +96,8 @@ public static class TradeService
         if (!toLeft.Allowed)
             return TradeOutcome.Fail($"{Name(pkR)}: {toLeft.Error}");
 
+        Passport.Save(pkL, toRight.Pokemon!);
+        Passport.Save(pkR, toLeft.Pokemon!);
         var evolutions = new List<Evolution>(2);
         Receive(toRight.Pokemon!, right, pkR, evolutions);
         Receive(toLeft.Pokemon!, left, pkL, evolutions);
@@ -180,18 +184,23 @@ public static class TradeService
 
     private static void Evolve(PKM pk, EvolutionMethod evo)
     {
-        bool nicknamed = pk.IsNicknamed;
         bool consumesItem = evo.Method == EvolutionType.TradeHeldItem || GetGen2Item(pk, evo.Species) != 0;
-        int ability = pk.Format >= 3 ? pk.PersonalInfo is IPersonalAbility pi ? pi.GetIndexOfAbility(pk.Ability) : -1 : -1;
-        pk.Species = evo.Species;
-        pk.Form = evo.GetDestinationForm(pk.Form);
+        ChangeSpecies(pk, evo.Species, evo.GetDestinationForm(pk.Form));
         if (consumesItem)
             pk.HeldItem = 0;
+        pk.ResetPartyStats();
+        pk.RefreshChecksum();
+    }
+
+    internal static void ChangeSpecies(PKM pk, ushort species, byte form)
+    {
+        bool nicknamed = pk.IsNicknamed;
+        int ability = pk.Format >= 3 ? pk.PersonalInfo is IPersonalAbility pi ? pi.GetIndexOfAbility(pk.Ability) : -1 : -1;
+        pk.Species = species;
+        pk.Form = form;
         if (ability >= 0 && pk is not G3PKM) // En Gen 3 la habilidad sale sola del bit guardado.
             pk.RefreshAbility(ability);
         if (!nicknamed)
             pk.ClearNickname();
-        pk.ResetPartyStats();
-        pk.RefreshChecksum();
     }
 }

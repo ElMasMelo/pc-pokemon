@@ -5,10 +5,25 @@ App de Android que encuentra tus juegos de Pokémon, los abre en tu emulador y t
 - **Biblioteca**: detecta ROMs y partidas, con portada. «Jugar» abre el emulador que elijas la primera vez.
 - **PC**: muestra las cajas, el equipo y una ficha tipo Pokédex con los lugares donde aparece cada especie.
 - **Traspaso e intercambio** entre dos partidas, con evolución por intercambio y aviso cuando no existe ruta oficial.
+- **Devolver a un juego anterior**: solo si el Pokémon sigue siendo legal allí. La app guarda en privado el original de cada Pokémon que convierte; ese registro se pierde al desinstalarla.
 - **Banco**: guarda Pokémon fuera de los juegos, los descarga como archivo y los vuelve a importar.
 - **Sin editor**: no se pueden crear ni modificar Pokémon.
 
 Antes de cada cambio guarda una copia de la partida y conserva las 2 últimas.
+
+## Emuladores
+
+| Consola | Emulador probado | Partidas |
+| --- | --- | --- |
+| GB, GBC | RetroArch (Gambatte) | automático |
+| GBA | My Boy! | automático |
+| DS | melonDS | automático |
+| 3DS | Citra | automático |
+| N64 | M64Plus FZ | poner sus datos en una carpeta externa |
+| GameCube | Dolphin | «Conectar carpeta» |
+| Switch | Eden | «Conectar carpeta» |
+
+Con un Adreno 710, Eden se cierra con el controlador de Qualcomm: hay que instalar uno de Turnip en sus ajustes.
 
 ## Compilar
 

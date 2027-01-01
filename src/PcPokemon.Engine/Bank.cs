@@ -143,7 +143,7 @@ public sealed partial class Bank(string folder)
         return buffer[..size];
     }
 
-    private static PKM? TryRead(byte[] data, string name)
+    internal static PKM? TryRead(byte[] data, string name)
     {
         try
         {

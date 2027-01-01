@@ -35,7 +35,7 @@ public static class PokemonInfo
         var image = new ImageView(context);
         image.SetImageDrawable(Ui.Sharp(Art.Sprite(pk)));
         image.SetScaleType(ImageView.ScaleType.FitCenter);
-        image.SetPadding(Ui.Dp(12), Ui.Dp(10), Ui.Dp(12), Ui.Dp(10));
+        image.SetPadding(Ui.Dp(12), Ui.Dp(26), Ui.Dp(12), Ui.Dp(26));
         screen.AddView(image, new FrameLayout.LayoutParams(Ui.Match, Ui.Match));
         if (Art.Ball(pk) is { } ball && !pk.IsEgg)
         {

@@ -53,8 +53,13 @@ public static class TransferRules
             return TransferCheck.Blocked($"{name} no existe en ese juego.");
         if (pk.IsEgg && !sameFormat)
             return TransferCheck.Blocked("Un huevo no puede pasar a otra generación. Primero hazlo nacer.");
-        if (IsBackwardWithoutRoute(pk, dest))
-            return TransferCheck.Blocked("Viene de una versión posterior: no puede pasar hacia atrás a este juego.");
+        bool backward = IsBackwardWithoutRoute(pk, dest);
+        if (backward || NeedsBridge(pk, dest))
+        {
+            var back = Return(pk, dest, name);
+            if (back.Allowed || backward)
+                return back;
+        }
 
         var warnings = new List<string>();
         PKM result;
@@ -119,6 +124,61 @@ public static class TransferRules
         if (pk.Format >= 8 && dest.Generation >= 8)
             return false; // HOME permite moverse entre los juegos de Switch en ambos sentidos.
         return pk.Format > dest.Generation;
+    }
+
+    /// <summary>Vuelta a un juego anterior: solo si allí sigue siendo legal con todo lo que tiene ahora.</summary>
+    private static TransferCheck Return(PKM pk, SaveFile dest, string name)
+    {
+        var strings = GameInfo.Strings;
+        // En Gen 1 no hay objetos: lo que llevaba al salir sigue en su registro.
+        bool keepsItem = pk.Format == 1;
+        if (!keepsItem && pk.HeldItem != 0 && !(pk.Format >= 4 && dest.Generation >= 4 && dest.HeldItems.Contains((ushort)pk.HeldItem)))
+            return TransferCheck.Blocked("Para volver a ese juego, quítale antes el objeto que lleva.");
+        ushort[] moves = [pk.Move1, pk.Move2, pk.Move3, pk.Move4];
+        if (Array.Find(moves, z => z > dest.MaxMoveID) is > 0 and var newer)
+            return TransferCheck.Blocked($"Conoce {strings.Move[newer]}, que no existe en ese juego. Si lo olvida, podría volver.");
+
+        var original = Passport.Find(pk, dest);
+        if (original is null && (pk.Format < 3 || dest.Generation < 3))
+            return TransferCheck.Blocked("Viene de una versión posterior y la app no tiene registro de que saliera de ahí.");
+        var result = original ?? dest.BlankPKM;
+        if (original is null)
+        {
+            pk.TransferPropertiesWithReflection(result);
+            if (pk.Format >= 6 && result.Format <= 5)
+                result.PID = pk.EncryptionConstant; // al subir a Gen 6 el PID pudo cambiar; el original quedó aquí
+        }
+        else
+        {
+            if (result.Species != pk.Species || result.Form != pk.Form)
+                TradeService.ChangeSpecies(result, pk.Species, pk.Form);
+            result.EXP = pk.EXP;
+            result.SetMoves(moves);
+            (result.Move1_PPUps, result.Move2_PPUps, result.Move3_PPUps, result.Move4_PPUps) = (pk.Move1_PPUps, pk.Move2_PPUps, pk.Move3_PPUps, pk.Move4_PPUps);
+            if (pk.IsNicknamed && pk.Nickname != result.Nickname)
+                (result.IsNicknamed, result.Nickname) = (true, pk.Nickname);
+            if (pk.Format >= 3 && result.Format >= 3 && result is not PB7) // Game Boy cuenta los EVs de otra forma y Let's Go no los usa
+                (result.EV_HP, result.EV_ATK, result.EV_DEF, result.EV_SPA, result.EV_SPD, result.EV_SPE) = (pk.EV_HP, pk.EV_ATK, pk.EV_DEF, pk.EV_SPA, pk.EV_SPD, pk.EV_SPE);
+        }
+        if (!keepsItem && result.Format != 1) // en Gen 1 ese byte es el ratio de captura
+            result.HeldItem = pk.HeldItem;
+        result.HealPP();
+        result.ResetPartyStats();
+        result.RefreshChecksum();
+
+        if (dest is ILangDeviantSave lang && !EntityConverter.IsCompatibleGB(result, lang.Japanese, result.Japanese))
+            return TransferCheck.Blocked(Describe(EntityConverterResult.IncompatibleLanguageGB, name));
+        var legality = new LegalityAnalysis(result);
+        if (!legality.Valid)
+        {
+            int bad = Array.FindIndex(legality.Info.Moves, z => !z.Valid);
+            return TransferCheck.Blocked(bad >= 0 && moves[bad] != 0 ? $"Conoce {strings.Move[moves[bad]]}, que {name} no puede aprender en ese juego. Si lo olvida, podría volver."
+                : original is null ? "Viene de una versión posterior y allí no sería legal: sus datos son de un juego más nuevo."
+                : "Ya tiene algo de una versión posterior que en ese juego no es legal.");
+        }
+        var errata = dest.EvaluateCompatibility(result, "es");
+        return errata.Count != 0 ? TransferCheck.Blocked(string.Join("\n", errata))
+            : new(result, null, ["Vuelve a un juego anterior con su nivel y sus movimientos. Las cintas y otros datos que ganó en el juego más nuevo se pierden."]);
     }
 
     private static PKM? Bridge(PKM pk, SaveFile dest, out string? error)

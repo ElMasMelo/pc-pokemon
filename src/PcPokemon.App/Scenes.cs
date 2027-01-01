@@ -74,7 +74,7 @@ public sealed class EvolutionScene : Scene
             return;
         float k = 1 - white, add = 255 * white;
         Pixels.SetColorFilter(new ColorMatrixColorFilter(new ColorMatrix([k, 0, 0, 0, add, 0, k, 0, 0, add, 0, 0, k, 0, add, 0, 0, 0, 1, 0])));
-        DrawCentered(canvas, sprite, Width / 2f, Height * 0.42f, Math.Min(Width * 0.6f / sprite.Width, Height * 0.4f / sprite.Height));
+        DrawCentered(canvas, sprite, Width / 2f, Height * 0.42f, Math.Min(Width * 0.45f / sprite.Width, Height * 0.3f / sprite.Height));
     }
 }
 
@@ -135,5 +135,5 @@ public sealed class TravelScene : Scene
         }
     }
 
-    private static float Fit(Bitmap sprite) => Math.Min(Ui.Dp(130) / (float)sprite.Width, Ui.Dp(130) / (float)sprite.Height);
+    private static float Fit(Bitmap sprite) => Math.Min(Ui.Dp(98) / (float)sprite.Width, Ui.Dp(98) / (float)sprite.Height);
 }

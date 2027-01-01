@@ -5,4 +5,5 @@
     <item name="android:windowBackground">@color/case_teal</item>
   </style>
   <color name="case_teal">#24606A</color>
+  <color name="icon_yellow">#F8B830</color>
 </resources>

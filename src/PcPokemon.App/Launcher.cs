@@ -23,8 +23,6 @@ public static class Launcher
 
     private static readonly Emulator[] All =
     [
-        new("RetroArch", "com.retroarch.aarch64", Retro, LaunchKind.RetroArch, "", RetroConsoles),
-        new("RetroArch", "com.retroarch", Retro, LaunchKind.RetroArch, "", RetroConsoles),
         new("My OldBoy!", "com.fastemulator.gbc", "com.fastemulator.gbc.EmulatorActivity", LaunchKind.OwnFolder, "", Gb),
         new("My Boy!", "com.fastemulator.gba", "com.fastemulator.gba.EmulatorActivity", LaunchKind.OwnFolder, "", Gba),
         new("Linkboy", "com.pixelrespawn.linkboy", "com.pixelrespawn.linkboy.EmulatorActivity", LaunchKind.View, "", [.. Gb, .. Gba]),
@@ -43,9 +41,9 @@ public static class Launcher
         new("Azahar", "org.azahar_emu.azahar", Citra, LaunchKind.View, "", N3ds),
         new("Lime3DS", "io.github.lime3ds.android", Citra, LaunchKind.View, "", N3ds),
         new("Mandarine", "io.github.mandarine3ds.mandarine", "io.github.mandarine3ds.mandarine.activities.EmulationActivity", LaunchKind.View, "", N3ds),
-        new("M64Plus FZ", "org.mupen64plusae.v3.fzurita", Mupen, LaunchKind.View, "", N64),
-        new("M64Plus FZ Pro", "org.mupen64plusae.v3.fzurita.pro", Mupen, LaunchKind.View, "", N64),
-        new("Mupen64Plus AE", "org.mupen64plusae.v3.alpha", Mupen, LaunchKind.View, "", N64),
+        new("M64Plus FZ", "org.mupen64plusae.v3.fzurita", Mupen, LaunchKind.OwnFolder, "", N64),
+        new("M64Plus FZ Pro", "org.mupen64plusae.v3.fzurita.pro", Mupen, LaunchKind.OwnFolder, "", N64),
+        new("Mupen64Plus AE", "org.mupen64plusae.v3.alpha", Mupen, LaunchKind.OwnFolder, "", N64),
         new("Dolphin", "org.dolphinemu.dolphinemu", "org.dolphinemu.dolphinemu.ui.main.TvMainActivity", LaunchKind.UriExtra, "AutoStartFile", Gc),
         new("Dolphin MMJR", "org.mm.jr", "org.dolphinemu.dolphinemu.ui.main.MainActivity", LaunchKind.UriExtra, "AutoStartFile", Gc),
         new("Dolphin MMJR2", "org.dolphinemu.mmjr", "org.dolphinemu.dolphinemu.ui.main.MainActivity", LaunchKind.UriExtra, "AutoStartFile", Gc),
@@ -55,8 +53,13 @@ public static class Launcher
         new("Citron", "org.citron.citron_emu", "org.citron.citron_emu.activities.EmulationActivity", LaunchKind.View, "", Switch),
         new("Sudachi", "org.sudachi.sudachi_emu", "org.sudachi.sudachi_emu.activities.EmulationActivity", LaunchKind.View, "", Switch),
         new("yuzu", "org.yuzu.yuzu_emu", Yuzu, LaunchKind.View, "", Switch),
+        // Al final: necesita un núcleo descargado por consola, y un emulador dedicado no.
+        new("RetroArch", "com.retroarch.aarch64", Retro, LaunchKind.RetroArch, "", RetroConsoles),
+        new("RetroArch", "com.retroarch", Retro, LaunchKind.RetroArch, "", RetroConsoles),
         new("Lemuroid", "com.swordfish.lemuroid", "", LaunchKind.OnlyOpen, "", RetroConsoles),
     ];
+
+    public static IEnumerable<string> Packages => All.Select(z => z.Package);
 
     public static List<Emulator> GetInstalled(string console)
     {
@@ -87,7 +90,7 @@ public static class Launcher
     }
 
     /// <summary>Estos emuladores solo leen la carpeta que el usuario les autorizó: se busca cuál es, subiendo desde la ROM.</summary>
-    private static Uri? FindInOwnFolder(string path, string package)
+    private static (Uri Tree, string Inside)? FindOwnFolder(string path, string package)
     {
         const string root = "/storage/emulated/0/", authority = "com.android.externalstorage.documents";
         if (!path.StartsWith(root, StringComparison.Ordinal))
@@ -99,10 +102,18 @@ public static class Launcher
             var tree = Android.Provider.DocumentsContract.BuildTreeDocumentUri(authority, "primary:" + document[..i]);
             var uri = Android.Provider.DocumentsContract.BuildDocumentUriUsingTree(tree, "primary:" + document)!;
             if (Application.Context.CheckUriPermission(uri, -1, uid, ActivityFlags.GrantReadUriPermission) == Permission.Granted)
-                return uri;
+                return (tree!, document[(i + 1)..]);
         }
         return null;
     }
+
+    private static Uri? FindInOwnFolder(string path, string package) => FindOwnFolder(path, package) is { } own
+        ? Android.Provider.DocumentsContract.BuildDocumentUriUsingTree(own.Tree, $"{Android.Provider.DocumentsContract.GetTreeDocumentId(own.Tree)}/{own.Inside}") : null;
+
+    /// <summary>La versión de Play Store no puede leer rutas normales: solo su carpeta autorizada, escrita como lo hace RetroArch.</summary>
+    private static string? GetRetroArchPath(string path, string package) => FindOwnFolder(path, package) is { } own
+        ? $"saf://{own.Tree.ToString()!.Replace("%", "%25").Replace("/", "%2F")}/{own.Inside}"
+        : Application.Context.PackageManager!.GetPackageInfo(package, PackageInfoFlags.Permissions)!.RequestedPermissions?.Contains(Android.Manifest.Permission.ManageExternalStorage) == true ? path : null;
 
     private static Intent? BuildIntent(GameEntry game, Emulator emulator)
     {
@@ -130,9 +141,11 @@ public static class Launcher
                 intent.ClipData = ClipData.NewRawUri("", uri); // el permiso de lectura solo viaja con datos adjuntos
                 break;
             case LaunchKind.RetroArch:
+                if (GetRetroArchPath(rom.Path, emulator.Package) is not { } content)
+                    return null;
                 // shortcut: usa el núcleo más común de cada consola, permitir elegirlo si alguien usa otro.
                 var core = game.Info.Console switch { "Game Boy Advance" => "mgba", "Nintendo DS" => "melondsds", "Nintendo 64" => "mupen64plus_next_gles3", _ => "gambatte" };
-                intent.PutExtra("ROM", rom.Path)!.PutExtra("LIBRETRO", $"/data/data/{emulator.Package}/cores/{core}_libretro_android.so")!
+                intent.PutExtra("ROM", content)!.PutExtra("LIBRETRO", $"/data/data/{emulator.Package}/cores/{core}_libretro_android.so")!
                     .PutExtra("CONFIGFILE", $"/storage/emulated/0/Android/data/{emulator.Package}/files/retroarch.cfg");
                 break;
         }

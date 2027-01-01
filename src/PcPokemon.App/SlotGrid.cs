@@ -59,7 +59,7 @@ public sealed class SlotView : View
         }
         if (Pokemon is { } pk && Art.Sprite(pk) is { } sprite)
         {
-            float scale = 0.92f * Math.Min((float)Width / sprite.Width, (float)Height / sprite.Height);
+            float scale = 0.69f * Math.Min((float)Width / sprite.Width, (float)Height / sprite.Height);
             int w = (int)(sprite.Width * scale), h = (int)(sprite.Height * scale), x = (Width - w) / 2, y = (Height - h) / 2;
             _target.Set(x, y, x + w, y + h);
             Pixels.Alpha = State switch { SlotState.Invalid => 70, SlotState.Held => 90, _ => 255 };

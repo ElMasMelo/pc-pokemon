@@ -406,7 +406,10 @@ public class PcActivity : Activity
         var incoming = view.Pokemon;
         var body = new LinearLayout(this) { Orientation = Orientation.Vertical };
         body.AddView(Ui.Text(this, question, 20, Ui.Ink, Ui.Pixel));
-        foreach (var warning in outcome.Warnings)
+        // M64Plus reanuda solo su autoguardado al abrir un juego, y ese estado es anterior al cambio.
+        bool resumes = new[] { source, target }.Any(z => (z.Open?.File as GameFile)?.Path.Contains("/GameData/") == true);
+        string[] warnings = [.. outcome.Warnings, .. resumes ? ["M64Plus: después del cambio abre el juego desde su propia lista con «Iniciar», no con «Reanudar», o se perderá el Pokémon."] : (string[])[]];
+        foreach (var warning in warnings)
         {
             var line = Ui.Text(this, warning, 16, Ui.Alert, Ui.BodyBold);
             line.SetPadding(0, Ui.Dp(8), 0, 0);

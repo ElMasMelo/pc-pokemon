@@ -47,6 +47,9 @@ public static class FileWalker
                 roots.Add(dir.AbsolutePath[..index]);
         }
 
+        // "Android" se salta entera; algunos emuladores, como RetroArch, guardan en su carpeta de medios.
+        roots.AddRange([.. roots.SelectMany(z => Launcher.Packages.Select(p => $"{z}/Android/media/{p}")).Where(Directory.Exists)]);
+
         var pending = new Stack<(string Path, int Depth)>(roots.Select(z => (z, 0)));
         while (pending.TryPop(out var dir) && !token.IsCancellationRequested)
         {

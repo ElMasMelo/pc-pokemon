@@ -90,4 +90,23 @@ public class SaveTests
         Assert.Equal(GameVersion.SL, RomIdentifier.Identify("Pokemon Scarlet [0100A3D008C5C000].nsp", 1, () => Stream.Null)!.Version);
         Assert.Null(RomIdentifier.Identify("Pokemon_Scarlet_[0100A3D008C5C800][v720896].nsp", 1, () => Stream.Null)); // actualización
     }
+
+    [Fact]
+    public void StadiumDeM64PlusSeLeeYSeGuardaConSuOrdenDeBytes()
+    {
+        static byte[] Swap(byte[] data)
+        {
+            data = (byte[])data.Clone();
+            for (int i = 0; i < data.Length; i += 4)
+                Array.Reverse(data, i, 4);
+            return data;
+        }
+        var file = Swap(SaveBytes.Serialize(TradeTests.Sav(GameVersion.Stadium)));
+        var loaded = SaveBytes.Load(file, "Pokemon Stadium (S) [!].fla")!;
+        Assert.Equal(GameVersion.Stadium, loaded.Save.Version);
+        loaded.Save.SetBoxSlotAtIndex(new PK1 { Species = (int)Species.Charmander, CurrentLevel = 5 }, 0);
+        var written = loaded.Export(loaded.Save);
+        Assert.Equal(file[^16..], written[^16..]); // lo que no se tocó sigue en el mismo orden
+        Assert.Equal((ushort)Species.Charmander, SaveBytes.Load(written, "x.fla")!.Save.GetBoxSlotAtIndex(0).Species);
+    }
 }
