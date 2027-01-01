@@ -15,5 +15,6 @@ public class App(IntPtr handle, JniHandleOwnership ownership) : Application(hand
         // La app nunca debe inventar datos: solo conversiones oficiales; las clásicas las decide TransferRules.
         EntityConverter.AllowIncompatibleConversion = EntityCompatibilitySetting.DisallowIncompatible;
         PcPokemon.Engine.Passport.Folder = System.IO.Path.Combine(FilesDir!.AbsolutePath, "pasaportes");
+        PcPokemon.Engine.Diary.Path = System.IO.Path.Combine(FilesDir.AbsolutePath, "diario.jsonl");
     }
 }

@@ -192,6 +192,13 @@ public static class Journey
         return steps;
     }
 
+    /// <summary>El primer juego de la ruta oficial donde queda algo por hacer, solo con lo pendiente.</summary>
+    /// <param name="isDone">Lo que el jugador marcó a mano.</param>
+    public static JourneyStep? GetNext(IEnumerable<JourneyStep> plan, Func<Goal, bool> isDone) => plan
+        .Where(z => z.State is StepState.Back or StepState.Here or StepState.Ahead)
+        .Select(z => z with { Goals = [.. z.Goals.Where(g => g.Got < g.Goal.Total && !isDone(g.Goal))] })
+        .FirstOrDefault(z => z.Goals.Count != 0);
+
     private static (StepState, string?) GetState(PKM pk, SaveFile dest)
     {
         if (pk.GetType() == dest.PKMType && dest.Personal.IsPresentInGame(pk.Species, pk.Form))
@@ -204,7 +211,7 @@ public static class Journey
         return (dest.Generation < pk.Format ? StepState.Back : StepState.Ahead, null);
     }
 
-    private static bool IsUnofficial(PKM pk, SaveFile dest) => (pk.Format <= 2 && dest.Generation is >= 3 and < 7) || (pk.Format == 3 && dest.Generation <= 2);
+    internal static bool IsUnofficial(PKM pk, SaveFile dest) => (pk.Format <= 2 && dest.Generation is >= 3 and < 7) || (pk.Format == 3 && dest.Generation <= 2);
 
     /// <summary>Cintas que tiene y las que podría reunir por ruta oficial, contando que aún pueda volver a su generación de origen, para ordenar a muchos Pokémon de una vez.</summary>
     public static (int Got, int Possible) Estimate(PKM pk, GoalKind? kind)

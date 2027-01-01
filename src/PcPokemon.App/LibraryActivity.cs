@@ -13,7 +13,7 @@ namespace PcPokemon.App;
 [Activity(MainLauncher = true, Exported = true, LaunchMode = LaunchMode.SingleTop, ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.SmallestScreenSize | ConfigChanges.ScreenLayout)]
 public class LibraryActivity : Activity
 {
-    private const int LinkRequest = 1, CoverRequest = 2;
+    private const int LinkRequest = 1, CoverRequest = 2, ExportRequest = 3, ImportRequest = 4;
 
     private FrameLayout _root = null!;
     private GridView _grid = null!;
@@ -29,6 +29,7 @@ public class LibraryActivity : Activity
     public static Found? TradeFrom { get; set; }
     private GameVersion _coverTarget;
     private Release? _offered;
+    private TextView _route = null!;
 
     protected override void OnCreate(Bundle? state)
     {
@@ -49,7 +50,7 @@ public class LibraryActivity : Activity
         });
         bar.AddView(sound, Ui.Size(Ui.Dp(48), Ui.Dp(48)));
         bar.AddView(Ui.Icon(this, Resource.Drawable.ic_link, "Conectar carpeta de un emulador", LinkEmulator), Ui.Size(Ui.Dp(48), Ui.Dp(48)));
-        bar.AddView(Ui.Icon(this, Resource.Drawable.ic_restore, "Deshacer cambios", ShowHistory), Ui.Size(Ui.Dp(48), Ui.Dp(48)));
+        bar.AddView(Ui.Icon(this, Resource.Drawable.ic_restore, "Copias: deshacer cambios, guardar o recuperar tus datos", ShowCopies), Ui.Size(Ui.Dp(48), Ui.Dp(48)));
         bar.AddView(Ui.Icon(this, Resource.Drawable.ic_refresh, "Buscar juegos en todo el teléfono", () => Scan(true)), Ui.Size(Ui.Dp(48), Ui.Dp(48)));
         column.AddView(bar, Ui.Size(Ui.Match, Ui.Wrap));
 
@@ -69,6 +70,16 @@ public class LibraryActivity : Activity
         var bankSize = Ui.Size(Ui.Match, Ui.Dp(56));
         bankSize.SetMargins(Ui.Dp(16), 0, Ui.Dp(16), Ui.Dp(10));
         column.AddView(_tools, bankSize);
+        _route = Ui.Button(this, "", Ui.Hand, Ui.Ink, () =>
+        {
+            MineActivity.StartRoute = true;
+            StartActivity(new Intent(this, typeof(MineActivity)));
+        });
+        _route.SetPadding(Ui.Dp(12), Ui.Dp(8), Ui.Dp(12), Ui.Dp(8));
+        _route.Visibility = ViewStates.Gone;
+        var routeSize = Ui.Size(Ui.Match, Ui.Wrap);
+        routeSize.SetMargins(Ui.Dp(16), 0, Ui.Dp(16), Ui.Dp(10));
+        column.AddView(_route, routeSize);
 
         _filters = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         _filters.SetPadding(Ui.Dp(12), 0, Ui.Dp(12), Ui.Dp(8));
@@ -184,8 +195,26 @@ public class LibraryActivity : Activity
         Refresh();
         if (error is not null)
             _status.Text = $"No se pudo completar la búsqueda: {error}";
+        ShowRoute();
         if (_root.FindViewWithTag("dialog") is null && await Updater.CheckAsync() is { } release && !IsDestroyed && _root.FindViewWithTag("dialog") is null)
             OfferUpdate(release);
+    }
+
+    /// <summary>Recuerda el próximo paso de la ruta que sigue el jugador.</summary>
+    private async void ShowRoute()
+    {
+        if (Prefs.Get(MineActivity.PinnedRoute) is null)
+        {
+            _route.Visibility = ViewStates.Gone;
+            return;
+        }
+        string? text;
+        try { text = await Task.Run(MineActivity.DescribePinned); }
+        catch (Exception) { text = null; } // es un recordatorio: si falla, la biblioteca sigue igual
+        if (IsDestroyed)
+            return;
+        _route.Text = text;
+        _route.Visibility = text is null ? ViewStates.Gone : ViewStates.Visible;
     }
 
     private void OfferUpdate(Release release) => Dialogs.Show(_root,
@@ -400,6 +429,16 @@ public class LibraryActivity : Activity
         base.OnActivityResult(request, result, data);
         if (result != Result.Ok || data?.Data is not { } uri)
             return;
+        if (request == ExportRequest)
+        {
+            Export(uri);
+            return;
+        }
+        if (request == ImportRequest)
+        {
+            Import(uri);
+            return;
+        }
         if (request == LinkRequest)
         {
             ContentResolver!.TakePersistableUriPermission(uri, data.Flags & (ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantWriteUriPermission));
@@ -416,6 +455,56 @@ public class LibraryActivity : Activity
         {
             Toast.MakeText(this, "No se pudo leer esa imagen.", ToastLength.Long)!.Show();
         }
+    }
+
+    private void ShowCopies() => Dialogs.Show(_root,
+        "Tus datos son el origen de cada Pokémon, su diario, lo que marcaste en las rutas y la ruta que sigues. Guárdalos antes de cambiar de teléfono o desinstalar la app.",
+        ("Cancelar", null), ("Recuperar mis datos", () => StartActivityForResult(new Intent(Intent.ActionOpenDocument).AddCategory(Intent.CategoryOpenable)!.SetType("*/*")!
+            .PutExtra(Android.Provider.DocumentsContract.ExtraInitialUri, Android.Provider.DocumentsContract.BuildDocumentUri("com.android.externalstorage.documents", "primary:Documents")), ImportRequest)),
+        ("Guardar mis datos", () => StartActivityForResult(new Intent(Intent.ActionCreateDocument).AddCategory(Intent.CategoryOpenable)!.SetType("application/zip")!
+            .PutExtra(Android.Provider.DocumentsContract.ExtraInitialUri, Android.Provider.DocumentsContract.BuildDocumentUri("com.android.externalstorage.documents", "primary:Documents"))!.PutExtra(Intent.ExtraTitle, $"PC Pokemon {DateTime.Now:yyyy-MM-dd}.zip"), ExportRequest)),
+        ("Deshacer un cambio", ShowHistory));
+
+    private async void Export(Android.Net.Uri uri)
+    {
+        string text;
+        try
+        {
+            await Task.Run(() =>
+            {
+                using var output = ContentResolver!.OpenOutputStream(uri, "wt")!;
+                AppData.Export(output, Prefs.GetMarks());
+            });
+            text = "Tus datos quedaron guardados.\n\nEl banco no va en este archivo: sus Pokémon están en Documentos/PcPokemon/Banco. En otro teléfono, la app solo acepta de ahí los que sean legales.";
+        }
+        catch (Exception ex) { text = $"No se pudieron guardar: {ex.Message}"; }
+        if (!IsDestroyed)
+            Dialogs.Show(_root, text, ("Entendido", null));
+    }
+
+    private async void Import(Android.Net.Uri uri)
+    {
+        string text;
+        try
+        {
+            var result = await Task.Run(() =>
+            {
+                using var input = ContentResolver!.OpenInputStream(uri)!;
+                using var copy = new System.IO.MemoryStream(); // el lector de .zip necesita poder retroceder
+                input.CopyTo(copy);
+                copy.Position = 0;
+                return AppData.Import(copy);
+            });
+            foreach (var (key, value) in result.Marks.Where(z => Prefs.Get(z.Key) is null))
+                Prefs.Set(key, value);
+            text = $"Listo. Entraron {result.Passports} registros de origen y {result.Travels} viajes. Lo que ya tenías no cambió.";
+            if (result.Rejected != 0)
+                text += $"\n\n{result.Rejected} no entraron porque están dañados o no son de un Pokémon legal.";
+            ShowRoute();
+        }
+        catch (Exception ex) { text = $"No se pudo recuperar: {ex.Message}"; }
+        if (!IsDestroyed)
+            Dialogs.Show(_root, text, ("Entendido", null));
     }
 
     private void ShowHistory()
@@ -456,7 +545,17 @@ public class LibraryActivity : Activity
         _scan?.Cancel();
         _status.Text = "Deshaciendo… No cierres la app.";
         string? error;
-        try { error = await Task.Run(() => Vault.History.Undo(change, Vault.Open, Vault.OpenBank())); }
+        try
+        {
+            error = await Task.Run(() =>
+            {
+                var undone = Vault.History.GetPlan(change).Select(z => z.Id).ToList();
+                var problem = Vault.History.Undo(change, Vault.Open, Vault.OpenBank());
+                if (problem is null)
+                    Diary.Remove(undone);
+                return problem;
+            });
+        }
         catch (Exception ex) { error = ex.Message; }
         if (IsDestroyed)
             return;

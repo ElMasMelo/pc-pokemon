@@ -4,7 +4,9 @@ App de Android que encuentra tus juegos de Pokémon, los abre en tu emulador y t
 
 - **Biblioteca**: detecta ROMs y partidas, con portada. «Jugar» abre el emulador que elijas la primera vez.
 - **Mis Pokémon**: busca en todas tus partidas y en el banco, dice qué especies te faltan y dónde aparecen, y cuáles pueden evolucionar por intercambio.
-- **Rutas de cintas**: elige un Pokémon y te dice por qué juegos pasarlo, en qué orden y qué cintas, ligas y concursos le quedan; o elige el objetivo y te dice cuáles de los tuyos pueden reunir más.
+- **Plan de Pokédex**: elige un juego y cada especie que le falta dice la vía más corta: evolucionar uno que tienes, traerlo de otra partida o capturarlo.
+- **Rutas de cintas**: elige un Pokémon y te dice por qué juegos pasarlo, en qué orden y qué cintas, ligas y concursos le quedan; o elige el objetivo y te dice cuáles de los tuyos pueden reunir más. Con «Seguir esta ruta», la biblioteca te recuerda el próximo paso.
+- **Diario** de cada Pokémon con los viajes que hizo desde la versión 1.6, y **parejas de crianza** de la misma partida con los movimientos huevo que heredaría la cría.
 - **Shiny Dex**, y **progreso y logros** de cada partida: medallas, Liga, Pokédex y unos 25 logros propios que se calculan leyendo la partida, sin escribir en ella.
 - **Guía** de EV, IV, mentas y traspasos, con los juegos que tienes primero.
 - **PC**: muestra las cajas, el equipo y una ficha tipo Pokédex con los lugares donde aparece cada especie.
@@ -17,6 +19,8 @@ App de Android que encuentra tus juegos de Pokémon, los abre en tu emulador y t
 Antes de cada cambio guarda una copia de las partidas. «Deshacer cambios» las devuelve todas juntas, también el banco, para que ningún Pokémon se duplique ni se pierda.
 
 La biblioteca se abre con los últimos juegos encontrados y solo revisa sus carpetas. Si falta alguno, busca en todo el teléfono; también puedes pedirlo con el botón de buscar.
+
+«Guardar mis datos» lleva a un archivo el origen de cada Pokémon, su diario y tus rutas, para recuperarlos en otro teléfono. No incluye el banco ni su clave.
 
 ## Emuladores
 

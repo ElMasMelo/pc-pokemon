@@ -588,7 +588,10 @@ public class PcActivity : Activity
                     : source.Bank is not null ? SaveTransaction.CommitWithdraw(source.Bank, moved.Select(z => z.From.Index), target.Open!, newTarget!, Backup)
                     : SaveTransaction.Commit(source.Open!, newSource!, target.Open!, newTarget!, Backup);
                 if (failure is null)
+                {
+                    WriteDiary(change!);
                     Vault.History.Prune();
+                }
                 else if (change is not null && games.All(z => z.Open!.File.Read().AsSpan().SequenceEqual(z.Open.Original)))
                     Vault.History.Delete(change); // no cambió nada: no hay nada que deshacer
                 // Se muestra lo que quedó escrito, no lo que se quería escribir.
@@ -600,6 +603,21 @@ public class PcActivity : Activity
         _busy = false;
         if (IsDestroyed)
             return;
+
+        void WriteDiary(Change change)
+        {
+            try
+            {
+                foreach (var (_, _, pk) in moved)
+                    Diary.Add(change.Id, change.Date, pk, GetArrived(pk, target), source.Title, target.Title);
+                if (incoming is not null)
+                    Diary.Add(change.Id, change.Date, incoming, GetArrived(incoming, source), target.Title, source.Title);
+            }
+            catch (Exception) { } // el traspaso ya está hecho: el diario no puede estropearlo
+        }
+
+        // La identidad solo cambia al salir de Game Boy.
+        static PKM GetArrived(PKM pk, PcPane pane) => pk is GBPKM && CheckEntry(pk, pane).Pokemon is { } after ? after : pk;
 
         void Refresh()
         {

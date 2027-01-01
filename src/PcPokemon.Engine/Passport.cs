@@ -48,6 +48,10 @@ public static class Passport
         return same ? original : null;
     }
 
+    /// <summary>Generaciones por las que consta que pasó y cuándo salió de cada una.</summary>
+    public static IReadOnlyList<(int Generation, DateTime Left)> GetPast(PKM pk)
+        => !Directory.Exists(Folder) ? [] : [.. Directory.GetFiles(Folder, Key(pk) + "*").Select(z => ((int)EntityFileExtension.GetContextFromExtension(Path.GetExtension(z)).Generation, File.GetLastWriteTime(z))).OrderBy(z => z.Item2)];
+
     /// <summary>Si ya estuvo en ese formato y bajó a uno anterior, recupera las cintas que había ganado allí.</summary>
     internal static void RestoreRibbons(PKM result, PKM traveller, SaveFile dest)
     {

@@ -223,6 +223,15 @@ public static class Dialogs
         panel.AddView(row, Ui.Size(Ui.Match, Ui.Wrap));
         var position = new FrameLayout.LayoutParams(Math.Min(root.Width - Ui.Dp(16), Ui.Dp(560)), Ui.Wrap, GravityFlags.Bottom | GravityFlags.CenterHorizontal) { BottomMargin = Ui.Dp(8), TopMargin = Ui.Dp(8) };
         scrim.AddView(panel, position);
+        // Al girar el teléfono cambia el ancho disponible.
+        scrim.LayoutChange += (_, e) =>
+        {
+            int width = Math.Min(e.Right - e.Left - Ui.Dp(16), Ui.Dp(560));
+            if (width == position.Width)
+                return;
+            position.Width = width;
+            scrim.Post(panel.RequestLayout);
+        };
         scrim.Tag = "dialog";
         scrim.Click += (_, _) => { if (options.Length < 2) Close(root); };
         scrim.Alpha = 0;

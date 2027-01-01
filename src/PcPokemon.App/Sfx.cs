@@ -55,6 +55,7 @@ public static class Prefs
     private static readonly Android.Content.ISharedPreferences Store = Application.Context.GetSharedPreferences("app", Android.Content.FileCreationMode.Private)!;
     public static string? Get(string key) => Store.GetString(key, null);
     public static void Set(string key, string? value) => Store.Edit()!.PutString(key, value)!.Apply();
+    public static Dictionary<string, string> GetMarks() => Store.All!.Keys.Where(PcPokemon.Engine.AppData.IsMark).ToDictionary(z => z, z => Get(z)!);
 }
 
 public static class Web
