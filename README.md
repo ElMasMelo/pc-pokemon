@@ -7,7 +7,7 @@ App de Android que encuentra tus juegos de Pokémon, los abre en tu emulador y t
 - **Nube sin registro**: las partidas van a un solo `.zip` que creas en tu propio Drive, OneDrive u otro servicio con el selector de Android. La app no ve tu cuenta ni tus otros archivos.
 - **Mis Pokémon**: busca en todas tus partidas y en el banco, dice qué especies te faltan y dónde aparecen, y cuáles pueden evolucionar por intercambio.
 - **Plan de Pokédex**: elige un juego y cada especie que le falta dice la vía más corta: evolucionar uno que tienes, traerlo de otra partida o capturarlo.
-- **Rutas de cintas**: elige un Pokémon y te dice por qué juegos pasarlo, en qué orden y qué cintas, ligas y concursos le quedan; o elige el objetivo y te dice cuáles de los tuyos pueden reunir más. Con «Seguir esta ruta», la biblioteca te recuerda el próximo paso.
+- **Rutas de cintas**: elige un Pokémon y te muestra los juegos en orden de salida, uno por tarjeta; al tocarla se despliegan sus cintas y cómo conseguir cada una. Para los de Game Boy puedes elegir todos los juegos o solo los pasos oficiales; o elige el objetivo y te dice cuáles de los tuyos pueden reunir más. Con «Seguir esta ruta», la biblioteca te recuerda el próximo paso.
 - **Diario** de cada Pokémon con los viajes que hizo desde la versión 1.6, y **parejas de crianza** de la misma partida con los movimientos huevo que heredaría la cría.
 - **Shiny Dex**, y **progreso y logros** de cada partida: medallas, Liga, Pokédex y unos 25 logros propios que se calculan leyendo la partida, sin escribir en ella.
 - **Guía** de EV, IV, mentas y traspasos, con los juegos que tienes primero.

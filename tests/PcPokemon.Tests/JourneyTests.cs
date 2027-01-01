@@ -11,12 +11,36 @@ public class JourneyTests
     public void Ruta_de_uno_de_Rojo()
     {
         var pk = ReturnTests.PutLegal(TradeTests.Sav(GameVersion.RD), Species.Pidgey, GameVersion.RD);
-        var plan = Journey.Plan(pk, null);
+        var plan = Journey.Plan(pk, null, officialOnly: true);
         Assert.Equal(StepState.Here, State(plan, GameVersion.RD));
         Assert.Equal(StepState.Ahead, State(plan, GameVersion.C));
         Assert.Equal(StepState.Unofficial, State(plan, GameVersion.E));
         Assert.Equal(StepState.Ahead, State(plan, GameVersion.US));
         Assert.Equal(StepState.Closed, State(plan, GameVersion.GP));
+    }
+
+    [Fact]
+    public void Ruta_de_Game_Boy_en_orden_de_salida()
+    {
+        var pk = ReturnTests.PutLegal(TradeTests.Sav(GameVersion.RD), Species.Charmander, GameVersion.RD);
+        var plan = Journey.Plan(pk, null);
+        var route = plan.Where(z => z.State is StepState.Here or StepState.Ahead).ToList();
+        GameVersion[] order = [GameVersion.RD, GameVersion.C, GameVersion.E, GameVersion.FR, GameVersion.XD, GameVersion.Pt, GameVersion.HG, GameVersion.B, GameVersion.X, GameVersion.OR, GameVersion.US, GameVersion.SW, GameVersion.BD, GameVersion.SL];
+        Assert.Equal(order, route.Select(z => z.Stage.Version).Where(order.Contains));
+        Assert.DoesNotContain(plan, z => z.State == StepState.Unofficial);
+        // El aviso empieza justo en el salto de Game Boy a GBA y ya no se quita.
+        Assert.Equal(route.SkipWhile(z => z.Stage.Version != GameVersion.E), route.Where(z => z.Marked));
+        Assert.Equal(route.SelectMany(z => z.Goals).Where(z => z.Goal.Got is not null).DistinctBy(z => z.Goal.Name).Sum(z => z.Goal.Total), Journey.Estimate(pk, null).Possible);
+    }
+
+    [Fact]
+    public void Uno_de_Esmeralda_no_empieza_por_Game_Boy()
+    {
+        var pk = ReturnTests.PutLegal(TradeTests.Sav(GameVersion.E), Species.Sandshrew, GameVersion.E);
+        var plan = Journey.Plan(pk, null);
+        Assert.Equal(StepState.Unofficial, State(plan, GameVersion.RD));
+        Assert.DoesNotContain(plan, z => z.Marked);
+        Assert.Contains(GameVersion.E, Journey.GetNext(plan, _ => false)!.Stage.Games);
     }
 
     [Fact]
@@ -28,11 +52,11 @@ public class JourneyTests
         Assert.Equal(StepState.Here, State(plan, GameVersion.B));
         Assert.Equal(StepState.Ahead, State(plan, GameVersion.X));
         // La estimación de la lista coincide con lo que promete la ruta.
-        Assert.Equal(plan.Where(z => z.State != StepState.Closed).SelectMany(z => z.Goals).Where(z => z.Goal.Got is not null).Sum(z => z.Goal.Total), Journey.Estimate(b.GetBoxSlotAtIndex(0), null).Possible);
+        Assert.Equal(plan.Where(z => z.State != StepState.Closed).SelectMany(z => z.Goals).Where(z => z.Goal.Got is not null).DistinctBy(z => z.Goal.Name).Sum(z => z.Goal.Total), Journey.Estimate(b.GetBoxSlotAtIndex(0), null).Possible);
         Assert.DoesNotContain(plan, z => z.Stage.Games.Contains(GameVersion.E) && z.State != StepState.Closed);
-        // Lo que se repite solo se propone una vez entre los juegos a los que puede ir.
-        var open = plan.Where(z => z.State != StepState.Closed).SelectMany(z => z.Goals).Select(z => z.Goal.Name).ToList();
-        Assert.Equal(open.Count, open.Distinct().Count());
+        // Cada juego dice todas sus cintas, también las que se repiten; el próximo paso va hacia adelante.
+        Assert.Equal(2, plan.Count(z => z.Stage.Version is GameVersion.Pt or GameVersion.X && z.Goals.Any(g => g.Goal.Name == "Cinta Esfuerzo")));
+        Assert.Contains(GameVersion.B, Journey.GetNext(plan, _ => false)!.Stage.Games);
 
         static SaveFile Put(GameVersion v)
         {

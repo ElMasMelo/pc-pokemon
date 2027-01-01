@@ -293,14 +293,18 @@ public class MineActivity : Activity
     }
 
     private static string Mark(PKM pk, Goal goal) => $"hecho-{Passport.Key(pk)}-{goal.Name}";
-    private static string Pin(PKM pk, GoalKind? kind) => $"{Passport.Key(pk)}|{kind}";
+    private static string Pin(PKM pk, GoalKind? kind, bool official) => $"{Passport.Key(pk)}|{kind}{(official ? "|oficial" : "")}";
+    private static bool IsOwned(Stage stage) => Scanner.Library.Any(z => !z.IsUpdateOnly && stage.Games.Any(g => g == z.Version || z.Version.Contains(g)));
 
-    private static (Found Pokemon, GoalKind? Kind)? FindPinned(IEnumerable<Found> all)
+    /// <summary>El próximo paso entre los juegos que tiene el jugador.</summary>
+    private static JourneyStep? GetNext(PKM pk, IEnumerable<JourneyStep> plan) => Journey.GetNext(plan.Where(z => IsOwned(z.Stage)), z => Prefs.Get(Mark(pk, z)) is not null);
+
+    private static (Found Pokemon, GoalKind? Kind, bool Official)? FindPinned(IEnumerable<Found> all)
     {
         // shortcut: al salir de Game Boy cambia la identidad y hay que volver a fijarla; el diario podría seguirla
-        if (Prefs.Get(PinnedRoute)?.Split('|') is not [var key, var kind] || all.FirstOrDefault(z => !z.Pokemon.IsEgg && Passport.Key(z.Pokemon) == key) is not { } found)
+        if (Prefs.Get(PinnedRoute)?.Split('|') is not [var key, var kind, .. var mode] || all.FirstOrDefault(z => !z.Pokemon.IsEgg && Passport.Key(z.Pokemon) == key) is not { } found)
             return null;
-        return (found, Enum.TryParse<GoalKind>(kind, out var goal) ? goal : null);
+        return (found, Enum.TryParse<GoalKind>(kind, out var goal) ? goal : null, mode.Length != 0);
     }
 
     /// <summary>El próximo paso de la ruta que se sigue, o null si ese Pokémon ya no aparece.</summary>
@@ -310,8 +314,8 @@ public class MineActivity : Activity
             return null;
         var pk = pinned.Pokemon.Pokemon;
         var name = pk.IsNicknamed ? pk.Nickname : pinned.Pokemon.Species;
-        return Journey.GetNext(Journey.Plan(pk, pinned.Kind), z => Prefs.Get(Mark(pk, z)) is not null) is not { } next ? $"{name} ya completó su ruta"
-            : $"{name}, próximo paso: {next.Stage.Title}. {next.Goals[0].Goal.Name}{(next.Goals.Count > 1 ? $" y {next.Goals.Count - 1} más" : "")}";
+        return GetNext(pk, Journey.Plan(pk, pinned.Kind, pinned.Official)) is not { } next ? $"{name} ya completó su ruta en los juegos que tienes"
+            : $"{name}, próximo paso: {next.Stage.Title}. {next.Goals[0].Goal.Name}{(next.Goals.Count > 1 ? $" y {next.Goals.Count - 1} más" : "")}.\n{next.Goals[0].Goal.How}";
     }
 
     /// <summary>Se calcula una vez por lectura y objetivo: escribir en el buscador no lo repite.</summary>
@@ -327,36 +331,58 @@ public class MineActivity : Activity
 
     private (List<Found>? From, GoalKind? Kind, IReadOnlyList<(Found Pokemon, int Got, int Possible)>? Rows) _ranked;
 
-    private async void ShowJourney(Found found)
+    private async void ShowJourney(Found found, bool? mode = null)
     {
         var pk = found.Pokemon;
         var goalKind = _goal;
+        bool official = mode ?? Prefs.Get(PinnedRoute) == Pin(pk, goalKind, true);
+        var pin = Pin(pk, goalKind, official);
         var list = new LinearLayout(this) { Orientation = Orientation.Vertical };
         list.AddView(Ui.Text(this, $"Ruta de {(pk.IsNicknamed ? pk.Nickname : found.Species)}", 21, Ui.Ink, Ui.Pixel));
         var summary = Add("Calculando por qué juegos puede pasar…", 4);
-        Dialogs.Show(_root, list, ("Cerrar", null), ("Ver su ficha", () => ShowFound(found)), Prefs.Get(PinnedRoute) == Pin(pk, _goal) ? ("Dejar de seguir esta ruta", () => Prefs.Set(PinnedRoute, null))
+        Dialogs.Show(_root, list, ("Cerrar", null), ("Ver su ficha", () => ShowFound(found)), Prefs.Get(PinnedRoute) == pin ? ("Dejar de seguir esta ruta", () => Prefs.Set(PinnedRoute, null))
             : ("Seguir esta ruta", () =>
             {
-                Prefs.Set(PinnedRoute, Pin(pk, goalKind));
+                Prefs.Set(PinnedRoute, pin);
                 Toast.MakeText(this, "La biblioteca te recordará el próximo paso.", ToastLength.Long)!.Show();
             }));
         IReadOnlyList<JourneyStep> plan;
-        try { plan = await Task.Run(() => Journey.Plan(pk, _goal)); }
+        try { plan = await Task.Run(() => Journey.Plan(pk, goalKind, official)); }
         catch (Exception ex) { summary.Text = $"No se pudo calcular: {ex.Message}"; return; }
-        var owned = Scanner.Library.Select(z => z.Version).ToHashSet();
-        var official = plan.Where(z => z.State is StepState.Back or StepState.Here or StepState.Ahead).ToList();
-        summary.Text = official.Count == 0 ? "Con este objetivo no le queda ningún juego por ruta oficial."
-            : $"Por ruta oficial puede pasar por {official.Count} {(official.Count == 1 ? "grupo" : "grupos")} de juegos, en este orden. Lo que el juego no apunta en el Pokémon lo marcas tú tocándolo.";
+        var route = plan.Where(z => z.State is StepState.Back or StepState.Here or StepState.Ahead).ToList();
+        var next = GetNext(pk, plan)?.Stage;
+        summary.Text = route.Count == 0 ? "Con este objetivo no le queda ningún juego."
+            : $"Van en el orden en que salieron los juegos.{(route.TrueForAll(z => IsOwned(z.Stage)) ? "" : " Los que no tienes te los puedes saltar.")} Toca un juego para ver sus cintas y cómo conseguirlas.";
+        if (pk.Format <= 2)
+        {
+            var change = Ui.Tool(this, official ? "Ver todos los juegos, en orden" : "Ver solo los pasos oficiales", Ui.Paper, Ui.Ink, () =>
+            {
+                Dialogs.Close(_root);
+                ShowJourney(found, !official);
+            });
+            var p = Ui.Size(Ui.Match, Ui.Dp(48));
+            p.TopMargin = Ui.Dp(10);
+            list.AddView(change, p);
+        }
         int number = 1;
-        foreach (var step in official)
-            AddStep(step, $"{number++}. {step.Stage.Title}");
+        bool warned = false;
+        foreach (var step in route)
+        {
+            if (step.Marked && !warned)
+            {
+                warned = true;
+                Title("Desde aquí, con ayuda de la app");
+                Add("Nintendo nunca hizo un paso de Game Boy a GBA. La app sí puede pasarlo y se juega igual en el emulador, pero los verificadores lo verán como ilegal en todos los juegos que siguen. Si prefieres que siga siendo legal, toca «Ver solo los pasos oficiales».", 2);
+            }
+            AddCard(step, $"{number++}. {step.Stage.Title}", step.Stage == next);
+        }
         var bridge = plan.Where(z => z.State == StepState.Unofficial).ToList();
         if (bridge.Count != 0)
         {
-            Title("Solo sin ruta oficial");
-            Add("La app puede pasarlo, pero quedará marcado como ilegal para siempre, también en los juegos siguientes.", 2);
+            Title("Fuera de la ruta");
+            Add("La app puede pasarlo a estos juegos, pero nunca hubo un paso oficial y quedaría marcado como ilegal para siempre.", 2);
             foreach (var step in bridge)
-                AddStep(step, step.Stage.Title);
+                AddCard(step, step.Stage.Title, false);
         }
         var closed = plan.Where(z => z.State == StepState.Closed).ToList();
         if (closed.Count != 0)
@@ -366,21 +392,82 @@ public class MineActivity : Activity
                 Add($"{step.Stage.Title}: {step.Reason}", 4);
         }
 
-        void AddStep(JourneyStep step, string title)
+        void AddCard(JourneyStep step, string title, bool isNext)
         {
-            Title(title);
-            bool have = step.Stage.Games.Any(z => owned.Any(o => o == z || o.Contains(z)));
-            var where = step.State switch { StepState.Back => "Puede volver aquí tal como está ahora. ", StepState.Here => "Está en este formato. ", _ => "" };
-            Add($"{where}{(have ? "Tienes el juego." : "No tienes el juego en la biblioteca.")}{(step.Stage.Note is { } note ? $" {note}" : "")}", 2);
+            var stage = step.Stage;
+            var owned = IsOwned(stage);
+            var card = new LinearLayout(this) { Orientation = Orientation.Vertical, Background = new Window(Ui.Paper, isNext ? Ui.Hand : Ui.InkSoft) };
+            card.SetPadding(Ui.Dp(6), Ui.Dp(6), Ui.Dp(6), Ui.Dp(6));
+            var head = new LinearLayout(this) { Orientation = Orientation.Horizontal, Clickable = true, Focusable = true, Background = Ui.Pressable(new Android.Graphics.Drawables.ColorDrawable(Color.Transparent)) };
+            head.SetGravity(GravityFlags.CenterVertical);
+            head.SetPadding(Ui.Dp(6), Ui.Dp(6), Ui.Dp(6), Ui.Dp(6));
+            head.SetMinimumHeight(Ui.Dp(64));
+            var cover = new ImageView(this) { Alpha = owned ? 1 : 0.45f };
+            cover.SetScaleType(ImageView.ScaleType.FitCenter);
+            head.AddView(cover, Ui.Size(Ui.Dp(48), Ui.Dp(52)));
+            LoadCover(cover, GameCatalog.Get(stage.Games.FirstOrDefault(z => Scanner.Library.Any(o => !o.IsUpdateOnly && (o.Version == z || o.Version.Contains(z))), stage.Version)));
+            var texts = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            texts.SetPadding(Ui.Dp(12), 0, Ui.Dp(8), 0);
+            texts.AddView(Ui.Text(this, title, 17, Ui.Ink, Ui.BodyBold));
+            var detail = Ui.Text(this, "", 15, Ui.InkSoft);
+            texts.AddView(detail);
+            head.AddView(texts, Ui.Size(0, Ui.Wrap, 1));
+            var arrow = Ui.Text(this, "", 20, Ui.Ink, Ui.Pixel);
+            arrow.ImportantForAccessibility = ImportantForAccessibility.No;
+            head.AddView(arrow);
+            card.AddView(head);
+
+            var body = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            body.SetPadding(Ui.Dp(8), 0, Ui.Dp(8), Ui.Dp(10));
+            if (step.State == StepState.Back)
+                body.AddView(Ui.Text(this, "Es un juego anterior al que está ahora: puede volver tal como está.", 15, Ui.Ink));
+            if (stage.Note is { } note)
+                body.AddView(Ui.Text(this, note, 15, Ui.Ink));
             foreach (var (goal, got) in step.Goals)
-                AddGoal(step.Stage, goal, got);
+                AddGoal(body, goal, got);
+            card.AddView(body);
+
+            void Refresh()
+            {
+                var ribbons = step.Goals.Where(z => z.Goal.Got is not null).ToList();
+                int got = ribbons.Sum(z => z.Got), total = ribbons.Sum(z => z.Goal.Total);
+                int done = step.Goals.Count(z => z.Goal.Got is null && Prefs.Get(Mark(pk, z.Goal)) is not null), marks = step.Goals.Count - ribbons.Count;
+                var count = total != 0 ? got >= total ? "Todas las cintas conseguidas" : $"{got} de {total} {(total == 1 ? "cinta" : "cintas")}" : done == marks ? "Hecho" : $"Sin cintas, {(marks == 1 ? "1 reto" : $"{marks} retos")}";
+                bool here = found.Game is { } game && stage.Games.Any(z => game.Version == z || game.Version.Contains(z));
+                detail.Text = $"{stage.Years}. {count}{(owned ? "" : "\nNo lo tienes")}{(here ? "\nEstá aquí ahora" : "")}{(isNext ? "\nPróximo paso" : "")}";
+            }
+
+            void Toggle(bool open)
+            {
+                body.Visibility = open ? ViewStates.Visible : ViewStates.Gone;
+                arrow.Text = open ? "▲" : "▼";
+                if (OperatingSystem.IsAndroidVersionAtLeast(30))
+                    head.StateDescription = open ? "Desplegado" : "Plegado";
+            }
+
+            head.Click += (_, _) => { Refresh(); Toggle(body.Visibility != ViewStates.Visible); };
+            Refresh();
+            Toggle(isNext);
+            var p = Ui.Size(Ui.Match, Ui.Wrap);
+            p.TopMargin = Ui.Dp(8);
+            list.AddView(card, p);
         }
 
-        void AddGoal(Stage stage, Goal goal, int got)
+        async void LoadCover(ImageView view, GameInfoEntry game)
+        {
+            try
+            {
+                if (await Art.CoverAsync(game) is { } cover && !IsDestroyed)
+                    view.SetImageBitmap(cover);
+            }
+            catch (Exception) { } // sin portada la tarjeta se entiende igual
+        }
+
+        void AddGoal(LinearLayout body, Goal goal, int got)
         {
             if (goal.Got is not null)
             {
-                list.AddView(Meter.Row(this, goal.Name, goal.How, got, goal.Total));
+                body.AddView(Meter.Row(this, goal.Name, goal.How, got, goal.Total));
                 return;
             }
             // shortcut: la marca va con los datos fijos del Pokémon; si salta de Game Boy a otro formato hay que volver a ponerla
@@ -393,7 +480,7 @@ public class MineActivity : Activity
             check.CheckedChange += (_, e) => Prefs.Set(key, e.IsChecked ? "1" : null);
             var p = Ui.Size(Ui.Match, Ui.Wrap);
             p.TopMargin = Ui.Dp(8);
-            list.AddView(check, p);
+            body.AddView(check, p);
         }
 
         void Title(string text)

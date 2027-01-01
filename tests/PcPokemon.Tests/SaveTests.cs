@@ -89,6 +89,11 @@ public class SaveTests
         Assert.Equal(GameVersion.Stadium2, RomIdentifier.Identify(".n64", 1, little)!.Version);
         Assert.Equal(GameVersion.SL, RomIdentifier.Identify("Pokemon Scarlet [0100A3D008C5C000].nsp", 1, () => Stream.Null)!.Version);
         Assert.Null(RomIdentifier.Identify("Pokemon_Scarlet_[0100A3D008C5C800][v720896].nsp", 1, () => Stream.Null)); // actualización
+        Assert.True(Package("0100a3d008c5c800")!.UpdateOnly); // el nombre no lo dice, su tíquet sí
+        Assert.False(Package("0100a3d008c5c000")!.UpdateOnly);
+        Assert.Null(Package("0100a3d008c5d001")); // DLC
+
+        static RomInfo? Package(string id) => RomIdentifier.Identify("Pokémon_Scarlet.nsp", 1, () => new MemoryStream(System.Text.Encoding.ASCII.GetBytes($"PFS0....{id}0000000000000011.tik")));
     }
 
     [Fact]

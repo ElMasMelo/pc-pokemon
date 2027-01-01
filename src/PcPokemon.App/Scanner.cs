@@ -15,13 +15,16 @@ public sealed record GameEntry(GameVersion Version, GameFile? Save, GameFile? Ro
     /// <summary>Una partida suelta, por ejemplo copiada del PC: el emulador no la lee porque no se llama como la ROM.</summary>
     public bool IsLoose => Save is not null && Info.Console is "Game Boy" or "Game Boy Color" or "Game Boy Advance" or "Nintendo DS"
         && (Rom is null || !Scanner.BaseName(Save!.Name).Equals(Scanner.BaseName(Rom.Name), StringComparison.OrdinalIgnoreCase));
+    public bool IsUpdateOnly => Problem == Scanner.UpdateOnly;
     public GameInfoEntry Info => GameCatalog.Get(Version);
     /// <summary>Un hack se muestra con el nombre de su archivo, no con el del juego en que se basa.</summary>
-    public string Title => Save is null && Problem is not null ? Path.GetFileNameWithoutExtension(Rom!.Name) : Info.Title;
+    public string Title => Save is null && Problem is not null && !IsUpdateOnly ? Path.GetFileNameWithoutExtension(Rom!.Name) : Info.Title;
 }
 
 public static class Scanner
 {
+    public const string UpdateOnly = "Este archivo es solo la actualización: falta el juego base. Copia también el juego a la misma carpeta; en su nombre, el ID termina en 000 y no en 800.";
+
     public static IReadOnlyList<GameEntry> Library { get; private set; } = [];
 
     /// <summary>Resultado de examinar un archivo; se guarda para no releerlo si no cambió.</summary>
@@ -35,7 +38,7 @@ public static class Scanner
     /// <param name="Access">Permisos con los que se hizo la búsqueda: si cambian, hay sitios nuevos donde mirar.</param>
     private sealed record Index(string Access, List<Item> Items);
 
-    private static readonly string IndexPath = Path.Combine(Application.Context.FilesDir!.AbsolutePath, "biblioteca-v3.json");
+    private static readonly string IndexPath = Path.Combine(Application.Context.FilesDir!.AbsolutePath, "biblioteca-v4.json");
     private static readonly HashSet<string> SaveExtensions = new(StringComparer.OrdinalIgnoreCase) { ".sav", ".srm", ".dsv", ".fla", ".sra", ".flash", ".gci", ".raw", ".gcs" };
     private static readonly HashSet<string> SaveNames = new(StringComparer.OrdinalIgnoreCase) { "main", "savedata.bin", "pbrsavedata" };
 
@@ -181,7 +184,7 @@ public static class Scanner
         {
             if (RomIdentifier.Identify(file.Name, file.Size, file.OpenRead) is not { } rom)
                 return none;
-            return none with { Version = rom.Version, OtherGame = rom.Version is null, Problem = rom.Modified ? "La ROM está modificada: sus Pokémon pueden no coincidir con los originales. Solo se puede ver." : null };
+            return none with { Version = rom.Version, OtherGame = rom.Version is null, Problem = rom.UpdateOnly ? UpdateOnly : rom.Modified ? "La ROM está modificada: sus Pokémon pueden no coincidir con los originales. Solo se puede ver." : null };
         }
         catch (Exception) { return none; }
     }
@@ -191,7 +194,7 @@ public static class Scanner
         var saves = items.Where(z => z.Info.IsSave && z.IsGame).Select(z => (z.File, z.Info)).ToList();
         var roms = items.Where(z => !z.Info.IsSave && (z.IsGame || z.Info.OtherGame)).Select(z => (z.File, z.Info)).ToList();
         // Un archivo suelto se abre en más emuladores que uno comprimido.
-        roms = [.. roms.OrderBy(z => z.File.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))];
+        roms = [.. roms.OrderBy(z => z.File.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)).ThenBy(z => z.Info.Problem == UpdateOnly)];
         var byName = roms.ToLookup(z => BaseName(z.File.Name), StringComparer.OrdinalIgnoreCase);
         var usedRoms = new HashSet<GameFile>();
         var result = new List<GameEntry>();
@@ -214,7 +217,7 @@ public static class Scanner
         }
         foreach (var (file, info) in roms)
         {
-            if (info.Version is { } version && !usedRoms.Contains(file) && !result.Exists(z => info.Problem is null ? z.Problem is null && z.Version == version : z.Rom?.Name == file.Name))
+            if (info.Version is { } version && !usedRoms.Contains(file) && !result.Exists(z => info.Problem == UpdateOnly ? z.Version == version : info.Problem is null ? z.Problem is null && z.Version == version : z.Rom?.Name == file.Name))
                 result.Add(new GameEntry(version, null, file, "", "", "", info.Problem));
         }
         var order = GameCatalog.Consoles.ToList();

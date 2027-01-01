@@ -78,6 +78,8 @@ public class LibraryActivity : Activity
             StartActivity(new Intent(this, typeof(MineActivity)));
         });
         _route.SetPadding(Ui.Dp(12), Ui.Dp(8), Ui.Dp(12), Ui.Dp(8));
+        _route.SetMaxLines(5); // algunas explicaciones son largas: enteras están en la ruta
+        _route.Ellipsize = Android.Text.TextUtils.TruncateAt.End;
         _route.Visibility = ViewStates.Gone;
         var routeSize = Ui.Size(Ui.Match, Ui.Wrap);
         routeSize.SetMargins(Ui.Dp(16), 0, Ui.Dp(16), Ui.Dp(10));
@@ -311,6 +313,7 @@ public class LibraryActivity : Activity
         {
             text += game.Problem is null && Launcher.GetChosen(game) is { IsClosed: true } closed
                 ? $"\n{closed.Name} guarda en una carpeta que Android no deja abrir a otras apps, así que su partida no se ve aquí. {(Launcher.GetOpenAlternative(game) is { } other ? $"Con {other.Name} sí: mantén pulsado el juego para cambiar de emulador." : "Con RetroArch sí.")}"
+                : game.IsUpdateOnly ? $"\n{game.Problem}"
                 : game.Problem is not null ? "\nEs una versión modificada: puedes jugarla, pero su PC no se puede abrir."
                 : "\nNo encontré su partida. Puedes importar una, por ejemplo la de tu PC. Si ya guardaste en el juego, pulsa arriba el botón de buscar o conecta la carpeta de tu emulador.";
         }
@@ -330,7 +333,7 @@ public class LibraryActivity : Activity
         }
         if (game.CanImport || game.Save is not null)
             options.Insert(1, ("Importar o guardar partida", () => OpenSaves(game)));
-        if (game.Rom is not null)
+        if (game.Rom is not null && !game.IsUpdateOnly)
             options.Add((Launcher.GetChosen(game) is { } emulator ? $"Jugar en {emulator.Name}" : "Jugar", () => Play(game)));
         Dialogs.Show(_root, text, [.. options]);
     }
@@ -667,7 +670,7 @@ public sealed class GameCard : LinearLayout
         Alpha = game.Save is null ? 0.6f : 1;
         _title.Text = game.Title;
         var trainer = game.PlayTime.Length == 0 ? game.Trainer : $"{game.Trainer}, {game.PlayTime} h";
-        _detail.Text = game.Save is null ? game.Problem is null ? "Sin partida todavía" : "ROM modificada: solo para jugar" : trainer.Length == 0 ? $"{game.Info.Console}\n{game.Emulator}" : $"{trainer}\n{game.Emulator}";
+        _detail.Text = game.Save is null ? game.Problem is null ? "Sin partida todavía" : game.IsUpdateOnly ? "Falta el juego base" : "ROM modificada: solo para jugar" : trainer.Length == 0 ? $"{game.Info.Console}\n{game.Emulator}" : $"{trainer}\n{game.Emulator}";
         ContentDescription = $"{_title.Text}. {_detail.Text}";
 
         if (Art.CachedCover(game.Version) is not { } cover)

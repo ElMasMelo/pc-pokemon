@@ -8,7 +8,8 @@ namespace PcPokemon.Engine;
 
 /// <param name="Version">Juego reconocido; null si la ROM no es de un Pokémon compatible.</param>
 /// <param name="Modified">El tamaño no coincide con el cartucho original: probablemente es un hack.</param>
-public sealed record RomInfo(GameVersion? Version, bool Modified);
+/// <param name="UpdateOnly">Es una actualización de Switch: sin el juego base no arranca.</param>
+public sealed record RomInfo(GameVersion? Version, bool Modified, bool UpdateOnly = false);
 
 /// <summary>Reconoce el juego por la cabecera de la ROM, no por el nombre del archivo.</summary>
 public static partial class RomIdentifier
@@ -27,7 +28,18 @@ public static partial class RomIdentifier
     {
         var ext = Path.GetExtension(fileName).ToLowerInvariant();
         if (ext is ".nsp" or ".xci")
-            return SwitchAddOn().IsMatch(fileName) ? null : FromSwitchName(fileName);
+        {
+            if (SwitchAddOn().IsMatch(fileName) || FromSwitchName(fileName) is not { Version: { } version } rom)
+                return SwitchAddOn().IsMatch(fileName) ? null : new(null, false);
+            using var package = open();
+            return GetTicketTitle(ReadHeader(package)) switch
+            {
+                null => rom,
+                var id when id.EndsWith("000", StringComparison.Ordinal) => rom,
+                var id when id.EndsWith("800", StringComparison.Ordinal) => new(version, false, true),
+                _ => null, // DLC
+            };
+        }
         using var stream = open();
         if (ext != ".zip")
             return Identify(ext, size, ReadHeader(stream));
@@ -49,6 +61,18 @@ public static partial class RomIdentifier
         stream.ReadAtLeast(data, data.Length, throwOnEndOfStream: false);
         return data;
     }
+
+    /// <summary>El contenido va cifrado, pero el índice del paquete nombra su tíquet con el ID de lo que trae: el nombre del archivo puede engañar.</summary>
+    private static string? GetTicketTitle(ReadOnlySpan<byte> h)
+    {
+        if (!h.StartsWith("PFS0"u8))
+            return null;
+        var match = TicketName().Match(Encoding.ASCII.GetString(h));
+        return match.Success ? match.Groups[1].Value : null;
+    }
+
+    [GeneratedRegex(@"(0100[0-9a-f]{12})[0-9a-f]{16}\.(?:tik|cert)", RegexOptions.IgnoreCase)]
+    private static partial Regex TicketName();
 
     public static RomInfo? Identify(string ext, long size, ReadOnlySpan<byte> h) => ext switch
     {

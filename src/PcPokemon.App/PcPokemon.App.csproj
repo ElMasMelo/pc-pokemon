@@ -5,8 +5,8 @@
     <OutputType>Exe</OutputType>
     <RootNamespace>PcPokemon.App</RootNamespace>
     <ApplicationId>com.pcpokemon.app</ApplicationId>
-    <ApplicationVersion>11</ApplicationVersion>
-    <ApplicationDisplayVersion>1.8</ApplicationDisplayVersion>
+    <ApplicationVersion>12</ApplicationVersion>
+    <ApplicationDisplayVersion>1.9</ApplicationDisplayVersion>
     <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
     <AndroidPackageFormat>apk</AndroidPackageFormat>
     <!-- El recorte de Release lo apaga y el índice del escáner lo usa. -->
