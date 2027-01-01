@@ -82,6 +82,8 @@ public static class TransferRules
                 return TransferCheck.Blocked("Las partidas coreanas de Oro/Plata solo intercambian entre ellas.");
         }
 
+        Passport.RestoreRibbons(result, pk, dest);
+
         // PK1 guarda el objeto en el ratio de captura, así que ahí no se pierde.
         if (pk.HeldItem != 0 && result.HeldItem == 0 && result.Format != 1)
             return TransferCheck.Blocked("Su objeto no existe en ese juego y se perdería. Quítaselo antes de pasarlo.");
@@ -147,6 +149,8 @@ public static class TransferRules
             pk.TransferPropertiesWithReflection(result);
             if (pk.Format >= 6 && result.Format <= 5)
                 result.PID = pk.EncryptionConstant; // al subir a Gen 6 el PID pudo cambiar; el original quedó aquí
+            if (!pk.IsNicknamed)
+                result.ClearNickname(); // hasta Gen 4 los nombres van en mayúsculas
         }
         else
         {
@@ -164,6 +168,7 @@ public static class TransferRules
             result.HeldItem = pk.HeldItem;
         result.HealPP();
         result.ResetPartyStats();
+        bool rebuilt = original is null && !new LegalityAnalysis(result).Valid && RebuildMet(pk, result);
         result.RefreshChecksum();
 
         if (dest is ILangDeviantSave lang && !EntityConverter.IsCompatibleGB(result, lang.Japanese, result.Japanese))
@@ -178,7 +183,44 @@ public static class TransferRules
         }
         var errata = dest.EvaluateCompatibility(result, "es");
         return errata.Count != 0 ? TransferCheck.Blocked(string.Join("\n", errata))
-            : new(result, null, ["Vuelve a un juego anterior con su nivel y sus movimientos. Las cintas y otros datos que ganó en el juego más nuevo se pierden."]);
+            : new(result, null, ["Vuelve a un juego anterior con su nivel y sus movimientos. Las cintas que ganó en el juego más nuevo no existen allí: la app las anota y las recupera cuando regrese.",
+                .. rebuilt ? ["El juego nuevo borró dónde se encontró. Se repone el lugar que corresponde a su origen."] : Array.Empty<string>()]);
+    }
+
+    /// <summary>Sin registro de la app: el origen sigue en sus datos (juego, entrenador, PID) y de ahí sale el encuentro que le corresponde.</summary>
+    private static bool RebuildMet(PKM pk, PKM result)
+    {
+        var la = new LegalityAnalysis(pk);
+        if (!la.Valid)
+            return false;
+        if (EncounterSuggestion.TryGetSuggestedTransferLocation(result) is not 0 and var transfer) // de GBA a DS: entró por el Parque Compi
+        {
+            (result.MetLocation, result.MetLevel) = (transfer, pk.MetLevel);
+            return new LegalityAnalysis(result).Valid;
+        }
+        // Varios encuentros pueden encajar con lo que queda del original: vale el primero que allí resulte legal.
+        foreach (var enc in EncounterGenerator.GetEncounters(pk, la.Info).Take(10))
+        {
+            if (result is PK4 p4 && enc is IGroundTypeTile tile)
+                p4.GroundTile = tile.GroundTile.GetIndex();
+            if (result is PK5 p5)
+                (p5.HiddenAbility, p5.NSparkle) = (pk.AbilityNumber == 4, enc is EncounterStatic5N);
+            bool egg = enc.IsEgg;
+            result.MetLocation = egg ? EncounterSuggestion.GetSuggestedEggMetLocation(result) : ((ILocation)enc).Location;
+            int min = egg ? EncounterSuggestion.GetSuggestedEncounterEggMetLevel(result) : enc.LevelMin;
+            for (int level = min; level <= (egg ? min : Math.Min(enc.LevelMax, pk.CurrentLevel)); level++)
+            {
+                result.MetLevel = (byte)level;
+                for (int bit = 0; bit < (result is G3PKM ? 2 : 1); bit++)
+                {
+                    if (result is G3PKM g3)
+                        g3.AbilityBit = bit == 1; // en GBA la habilidad sale de este dato, no de su número
+                    if (new LegalityAnalysis(result).Valid)
+                        return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static PKM? Bridge(PKM pk, SaveFile dest, out string? error)

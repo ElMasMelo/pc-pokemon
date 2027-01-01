@@ -4,10 +4,13 @@ App de Android que encuentra tus juegos de Pokémon, los abre en tu emulador y t
 
 - **Biblioteca**: detecta ROMs y partidas, con portada. «Jugar» abre el emulador que elijas la primera vez.
 - **Mis Pokémon**: busca en todas tus partidas y en el banco, dice qué especies te faltan y dónde aparecen, y cuáles pueden evolucionar por intercambio.
+- **Rutas de cintas**: elige un Pokémon y te dice por qué juegos pasarlo, en qué orden y qué cintas, ligas y concursos le quedan; o elige el objetivo y te dice cuáles de los tuyos pueden reunir más.
+- **Shiny Dex**, y **progreso y logros** de cada partida: medallas, Liga, Pokédex y unos 25 logros propios que se calculan leyendo la partida, sin escribir en ella.
+- **Guía** de EV, IV, mentas y traspasos, con los juegos que tienes primero.
 - **PC**: muestra las cajas, el equipo y una ficha tipo Pokédex con los lugares donde aparece cada especie.
 - **Traspaso e intercambio** entre dos partidas, con evolución por intercambio y aviso cuando no existe ruta oficial.
 - **Mover varios** Pokémon a la vez, o una caja entera.
-- **Devolver a un juego anterior**: solo si el Pokémon sigue siendo legal allí. La app guarda en privado el original de cada Pokémon que convierte; ese registro se pierde al desinstalarla.
+- **Devolver a un juego anterior**: solo si el Pokémon sigue siendo legal allí con lo que tiene ahora. La app guarda en privado el original de cada Pokémon que convierte; si ese registro no existe (se movió con una versión vieja o se reinstaló la app), deduce el encuentro a partir de su juego, entrenador y PID. Las cintas que ganó en el juego nuevo se recuperan al subir otra vez.
 - **Banco**: guarda Pokémon fuera de los juegos, los descarga como archivo y los vuelve a importar. Cada archivo lleva un sello propio de la instalación: en otro teléfono, o si reinstalas la app, solo se aceptan los que PKHeX da por legales.
 - **Sin editor**: no se pueden crear ni modificar Pokémon.
 
@@ -42,7 +45,7 @@ La clave de firma va en `firma/` y no está en el repositorio. Sin ella la APK n
 
 ## Publicar una versión
 
-Sube `ApplicationVersion` y `ApplicationDisplayVersion` en `src/PcPokemon.App/PcPokemon.App.csproj`, compila y crea una release `vX.Y` con la APK adjunta. La app la detecta sola, pero solo si el repositorio es público.
+Sube `ApplicationVersion` y `ApplicationDisplayVersion` en `src/PcPokemon.App/PcPokemon.App.csproj`, compila y crea una release `vX.Y` con la APK adjunta. La app la detecta sola al abrirse, pero solo si el repositorio es público.
 
 ## Créditos y licencia
 

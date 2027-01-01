@@ -14,7 +14,7 @@ public static class Passport
     public static string? Folder { get; set; }
 
     /// <summary>Lo que no cambia nunca: desde Gen 6 la constante de cifrado conserva el PID original.</summary>
-    private static string Key(PKM pk) => pk is GBPKM gb ? $"GB-{gb.DV16:X4}-{pk.TID16:X4}" : $"{(pk.Format >= 6 ? pk.EncryptionConstant : pk.PID):X8}-{pk.ID32:X8}";
+    public static string Key(PKM pk) => pk is GBPKM gb ? $"GB-{gb.DV16:X4}-{pk.TID16:X4}" : $"{(pk.Format >= 6 ? pk.EncryptionConstant : pk.PID):X8}-{pk.ID32:X8}";
 
     private static string PathOf(PKM traveller, PKM format) => Path.Combine(Folder!, $"{Key(traveller)}{(format is SK2 { Japanese: true } ? " (JP)" : "")}.{format.Extension}");
 
@@ -46,5 +46,25 @@ public static class Passport
         bool same = (original.Species, original.Form) == (pk.Species, pk.Form)
             || EvolutionTree.GetEvolutionTree(dest.Context).IsSpeciesDerivedFrom(pk.Species, pk.Form, original.Species, original.Form);
         return same ? original : null;
+    }
+
+    /// <summary>Si ya estuvo en ese formato y bajó a uno anterior, recupera las cintas que había ganado allí.</summary>
+    internal static void RestoreRibbons(PKM result, PKM traveller, SaveFile dest)
+    {
+        if (result.Format < 3 || result.GetType() == traveller.GetType() || Find(traveller, dest) is not { } old)
+            return;
+        bool valid = new LegalityAnalysis(result).Valid;
+        var before = result.Clone();
+        var has = RibbonInfo.GetRibbonInfo(result).ToDictionary(z => z.Name);
+        foreach (var ribbon in RibbonInfo.GetRibbonInfo(old))
+        {
+            if (ribbon.HasRibbon)
+                ReflectUtil.SetValue(result, ribbon.Name, true);
+            else if (ribbon.RibbonCount > has[ribbon.Name].RibbonCount)
+                ReflectUtil.SetValue(result, ribbon.Name, ribbon.RibbonCount);
+        }
+        if (valid && !new LegalityAnalysis(result).Valid) // alguna depende de otro dato que no viajó (el afecto en los concursos de Gen 6)
+            before.Data.CopyTo(result.Data);
+        result.RefreshChecksum();
     }
 }

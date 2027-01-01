@@ -6,22 +6,24 @@ using PcPokemon.Engine;
 
 namespace PcPokemon.App;
 
-/// <summary>Busca una versión nueva en GitHub, como mucho una vez al día, y la instala si el usuario quiere.</summary>
+/// <summary>Busca una versión nueva en GitHub, al abrir la app y como mucho una vez por hora, y la instala si el usuario quiere.</summary>
 public static class Updater
 {
     // Mientras el repositorio sea privado GitHub responde 404 y la app no avisa de nada.
     private const string LatestUrl = "https://api.github.com/repos/ElMasMelo/pc-pokemon/releases/latest";
 
+    private static DateTime _checked; // en memoria: al volver a abrir la app se consulta otra vez
+
     public static string Installed => Application.Context.PackageManager!.GetPackageInfo(Application.Context.PackageName!, 0)!.VersionName!;
 
     public static async Task<Release?> CheckAsync()
     {
-        if (long.TryParse(Prefs.Get("update-check"), out var last) && DateTime.UtcNow - new DateTime(last) < TimeSpan.FromDays(1))
+        if (DateTime.UtcNow - _checked < TimeSpan.FromHours(1))
             return null;
         try
         {
             var release = Release.FindNewer(await Web.Http.GetStringAsync(LatestUrl), Installed);
-            Prefs.Set("update-check", DateTime.UtcNow.Ticks.ToString());
+            _checked = DateTime.UtcNow;
             return release;
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException or KeyNotFoundException or InvalidOperationException) { return null; }

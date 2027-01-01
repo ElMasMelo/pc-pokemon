@@ -22,18 +22,20 @@ public class MineActivity : Activity
     private sealed record Row(Func<Bitmap?> Sprite, string Title, string Detail, Action Open);
     private sealed record GameData(GameEntry Game, IPersonalTable Personal, IReadOnlyList<Found> Pokemon, IReadOnlyList<(Found Pokemon, ushort Species, ushort Partner)> Evolutions);
 
-    private static readonly string[] Tabs = ["Buscar", "Me faltan", "Evolucionan"];
+    private static readonly string[] Tabs = ["Buscar", "Me faltan", "Evolucionan", "Shiny", "Cintas"];
     /// <summary>Partidas ya leídas; un archivo que cambia deja de ser igual y se vuelve a leer.</summary>
     private static readonly Dictionary<GameFile, GameData> Read = [];
 
     private FrameLayout _root = null!;
-    private LinearLayout _tabs = null!;
+    private LinearLayout _tabs = null!, _goals = null!;
     private EditText _search = null!;
     private TextView _status = null!;
     private readonly RowAdapter _adapter = new();
     private List<GameData>? _games;
     private List<Found> _all = [];
     private int _unread, _tab;
+    private GoalKind? _goal;
+    private static readonly (string Name, GoalKind? Kind)[] Goals = [("Todo", null), ("Ligas", GoalKind.League), ("Concursos", GoalKind.Contest), ("Combate", GoalKind.Battle), ("Cuidado", GoalKind.Care)];
 
     protected override void OnCreate(Bundle? state)
     {
@@ -49,7 +51,10 @@ public class MineActivity : Activity
         column.AddView(bar, Ui.Size(Ui.Match, Ui.Wrap));
 
         _tabs = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-        column.AddView(_tabs, Ui.Size(Ui.Match, Ui.Wrap));
+        column.AddView(Scroll(_tabs), Ui.Size(Ui.Match, Ui.Wrap));
+        _goals = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        _goals.SetPadding(0, Ui.Dp(8), 0, 0);
+        column.AddView(Scroll(_goals), Ui.Size(Ui.Match, Ui.Wrap));
 
         _search = new EditText(this) { Hint = "Nombre o mote", Typeface = Ui.Body, Background = new Window(Ui.Paper, Ui.Ink), ImeOptions = Android.Views.InputMethods.ImeAction.Search };
         _search.SetSingleLine(true);
@@ -146,19 +151,32 @@ public class MineActivity : Activity
         return new(game, sav.Personal, found, evolutions);
     }
 
+    private static HorizontalScrollView Scroll(View row)
+    {
+        var scroller = new HorizontalScrollView(row.Context) { HorizontalScrollBarEnabled = false };
+        scroller.AddView(row);
+        return scroller;
+    }
+
     private void PaintTabs()
     {
-        _tabs.RemoveAllViews();
-        for (int i = 0; i < Tabs.Length; i++)
+        Paint(_tabs, Tabs, _tab, z => _tab = z);
+        _goals.Visibility = _tab == 4 ? ViewStates.Visible : ViewStates.Gone;
+        Paint(_goals, [.. Goals.Select(z => z.Name)], Array.FindIndex(Goals, z => z.Kind == _goal), z => _goal = Goals[z].Kind);
+    }
+
+    private void Paint(LinearLayout row, string[] names, int selected, Action<int> choose)
+    {
+        row.RemoveAllViews();
+        for (int i = 0; i < names.Length; i++)
         {
-            int tab = i;
-            bool on = tab == _tab;
-            var button = Ui.Button(this, Tabs[i], on ? Ui.Hand : Casing.Bank.Dark, on ? Ui.Ink : Color.White, () => { _tab = tab; PaintTabs(); Show(); });
-            button.SetPadding(Ui.Dp(6), 0, Ui.Dp(6), 0);
+            int index = i;
+            bool on = i == selected;
+            var button = Ui.Button(this, names[i], on ? Ui.Hand : Casing.Bank.Dark, on ? Ui.Ink : Color.White, () => { choose(index); PaintTabs(); Show(); });
             button.Selected = on;
-            var p = Ui.Size(0, Ui.Dp(48), 1);
+            var p = Ui.Size(Ui.Wrap, Ui.Dp(48));
             p.LeftMargin = i == 0 ? 0 : Ui.Dp(8);
-            _tabs.AddView(button, p);
+            row.AddView(button, p);
         }
     }
 
@@ -182,6 +200,24 @@ public class MineActivity : Activity
                 .Select(z => new Row(() => Art.Sprite(z, 0, 0, 0, EntityContext.Gen9, false), strings[z], $"N.º {z}", () => ShowPlaces(z, owned)))];
             _status.Text = $"Tienes {available.Count(owned.Contains)} de las {available.Count} especies que existen en tus juegos.";
         }
+        else if (_tab == 3)
+        {
+            var shiny = _all.Where(z => !z.Pokemon.IsEgg && z.Pokemon.IsShiny).OrderBy(z => z.Pokemon.Species).ToList();
+            var owned = shiny.Select(z => z.Pokemon.Species).ToHashSet();
+            var available = Collection.GetAvailable(_games.Where(z => z.Game.Version.Generation >= 2).Select(z => z.Personal)); // en Gen 1 no se ven
+            _adapter.Rows = [.. shiny.Where(z => Matches(z.Species, z.Pokemon.Nickname)).Select(ToRow),
+                .. available.Where(z => !owned.Contains(z) && Matches(strings[z])).Select(z => new Row(() => Art.Sprite(z, 0, 0, 0, EntityContext.Gen9, true), strings[z], $"N.º {z}, aún no lo tienes variocolor", () => ShowPlaces(z, owned)))];
+            _status.Text = $"Shiny Dex: {owned.Count} de {available.Count} especies{(shiny.Count > owned.Count ? $", {shiny.Count} en total" : "")}.";
+        }
+        else if (_tab == 4)
+        {
+            _adapter.Rows = [.. Rank(_goal).Where(z => Matches(z.Pokemon.Species, z.Pokemon.Pokemon.Nickname)).Select(z => ToRow(z.Pokemon) with
+            {
+                Detail = $"{(z.Got == 1 ? "1 cinta" : $"{z.Got} cintas")}, puede llegar a {z.Possible}. {Where(z.Pokemon)}",
+                Open = () => ShowJourney(z.Pokemon),
+            })];
+            _status.Text = "Primero, los que más cintas pueden reunir. Toca uno para ver su ruta.";
+        }
         else
         {
             _adapter.Rows = [.. _games.SelectMany(z => z.Evolutions).Where(z => Matches(z.Pokemon.Species, z.Pokemon.Pokemon.Nickname, strings[z.Species])).Select(z => ToRow(z.Pokemon) with
@@ -194,6 +230,98 @@ public class MineActivity : Activity
         if (_unread != 0)
             _status.Text += _unread == 1 ? " No se pudo leer 1 partida." : $" No se pudieron leer {_unread} partidas.";
         _adapter.NotifyDataSetChanged();
+    }
+
+    /// <summary>Se calcula una vez por lectura y objetivo: escribir en el buscador no lo repite.</summary>
+    private IReadOnlyList<(Found Pokemon, int Got, int Possible)> Rank(GoalKind? kind)
+    {
+        if (_ranked.From != _all || _ranked.Kind != kind || _ranked.Rows is null)
+        {
+            _ranked = (_all, kind, [.. _all.Where(z => !z.Pokemon.IsEgg).Select(z => (Pokemon: z, Score: Journey.Estimate(z.Pokemon, kind))).OrderByDescending(z => z.Score.Possible).ThenByDescending(z => z.Score.Got)
+                .Select(z => (z.Pokemon, z.Score.Got, z.Score.Possible))]);
+        }
+        return _ranked.Rows;
+    }
+
+    private (List<Found>? From, GoalKind? Kind, IReadOnlyList<(Found Pokemon, int Got, int Possible)>? Rows) _ranked;
+
+    private async void ShowJourney(Found found)
+    {
+        var pk = found.Pokemon;
+        var list = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        list.AddView(Ui.Text(this, $"Ruta de {(pk.IsNicknamed ? pk.Nickname : found.Species)}", 21, Ui.Ink, Ui.Pixel));
+        var summary = Add("Calculando por qué juegos puede pasar…", 4);
+        Dialogs.Show(_root, list, ("Cerrar", null), ("Ver su ficha", () => ShowFound(found)));
+        IReadOnlyList<JourneyStep> plan;
+        try { plan = await Task.Run(() => Journey.Plan(pk, _goal)); }
+        catch (Exception ex) { summary.Text = $"No se pudo calcular: {ex.Message}"; return; }
+        var owned = Scanner.Library.Select(z => z.Version).ToHashSet();
+        var official = plan.Where(z => z.State is StepState.Back or StepState.Here or StepState.Ahead).ToList();
+        summary.Text = official.Count == 0 ? "Con este objetivo no le queda ningún juego por ruta oficial."
+            : $"Por ruta oficial puede pasar por {official.Count} {(official.Count == 1 ? "grupo" : "grupos")} de juegos, en este orden. Lo que el juego no apunta en el Pokémon lo marcas tú tocándolo.";
+        int number = 1;
+        foreach (var step in official)
+            AddStep(step, $"{number++}. {step.Stage.Title}");
+        var bridge = plan.Where(z => z.State == StepState.Unofficial).ToList();
+        if (bridge.Count != 0)
+        {
+            Title("Solo sin ruta oficial");
+            Add("La app puede pasarlo, pero quedará marcado como ilegal para siempre, también en los juegos siguientes.", 2);
+            foreach (var step in bridge)
+                AddStep(step, step.Stage.Title);
+        }
+        var closed = plan.Where(z => z.State == StepState.Closed).ToList();
+        if (closed.Count != 0)
+        {
+            Title("No puede entrar");
+            foreach (var step in closed)
+                Add($"{step.Stage.Title}: {step.Reason}", 4);
+        }
+
+        void AddStep(JourneyStep step, string title)
+        {
+            Title(title);
+            bool have = step.Stage.Games.Any(z => owned.Any(o => o == z || o.Contains(z)));
+            var where = step.State switch { StepState.Back => "Puede volver aquí tal como está ahora. ", StepState.Here => "Está en este formato. ", _ => "" };
+            Add($"{where}{(have ? "Tienes el juego." : "No tienes el juego en la biblioteca.")}{(step.Stage.Note is { } note ? $" {note}" : "")}", 2);
+            foreach (var (goal, got) in step.Goals)
+                AddGoal(step.Stage, goal, got);
+        }
+
+        void AddGoal(Stage stage, Goal goal, int got)
+        {
+            if (goal.Got is not null)
+            {
+                list.AddView(Meter.Row(this, goal.Name, goal.How, got, goal.Total));
+                return;
+            }
+            // shortcut: la marca va con los datos fijos del Pokémon; si salta de Game Boy a otro formato hay que volver a ponerla
+            var key = $"hecho-{Passport.Key(pk)}-{goal.Name}";
+            var check = new CheckBox(this) { Text = $"{goal.Name}\n{goal.How}", Typeface = Ui.Body, Checked = Prefs.Get(key) is not null };
+            check.SetTextSize(Android.Util.ComplexUnitType.Sp, 16);
+            check.SetTextColor(Ui.Ink);
+            check.ButtonTintList = Android.Content.Res.ColorStateList.ValueOf(Casing.App.Case);
+            check.SetMinHeight(Ui.Dp(48));
+            check.CheckedChange += (_, e) => Prefs.Set(key, e.IsChecked ? "1" : null);
+            var p = Ui.Size(Ui.Match, Ui.Wrap);
+            p.TopMargin = Ui.Dp(8);
+            list.AddView(check, p);
+        }
+
+        void Title(string text)
+        {
+            var view = Ui.Text(this, text, 19, Casing.Bank.Case, Ui.Pixel);
+            view.SetPadding(0, Ui.Dp(20), 0, 0);
+            list.AddView(view);
+        }
+
+        TextView Add(string text, int top)
+        {
+            var view = Ui.Text(this, text, 16, Ui.Ink);
+            view.SetPadding(0, Ui.Dp(top), 0, 0);
+            list.AddView(view);
+            return view;
+        }
     }
 
     private static string Where(Found found) => found.Game is { } game ? $"{game.Info.Title}{(game.Trainer.Length == 0 ? "" : $" ({game.Trainer})")}, {found.Place}" : found.Place;
@@ -210,6 +338,8 @@ public class MineActivity : Activity
         var options = new List<(string, Action?)> { ("Cerrar", null) };
         if (found.Game is not null)
             options.Add(("Intercambiar con otro juego", () => { LibraryActivity.TradeFrom = found; Finish(); }));
+        if (!found.Pokemon.IsEgg)
+            options.Add(("Ver su ruta de cintas", () => ShowJourney(found)));
         options.Add(("Ver en su caja", () => Open(found)));
         Dialogs.Show(_root, PokemonInfo.Build(this, found.Pokemon, found.Game?.Version ?? found.Pokemon.Version), [.. options]);
     }

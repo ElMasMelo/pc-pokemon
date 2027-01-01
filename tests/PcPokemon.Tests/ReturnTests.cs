@@ -19,7 +19,7 @@ public sealed class ReturnTests : IDisposable
     }
 
     /// <summary>Un Pokémon legal de verdad, generado desde un encuentro de ese juego.</summary>
-    private static PKM PutLegal(SaveFile sav, Species species, GameVersion version)
+    internal static PKM PutLegal(SaveFile sav, Species species, GameVersion version)
     {
         var template = sav.BlankPKM;
         template.Species = (ushort)species;
@@ -95,9 +95,12 @@ public sealed class ReturnTests : IDisposable
         var c = Move(Move(a, TradeTests.Sav(GameVersion.B)), TradeTests.Sav(GameVersion.X));
         Assert.Equal(before.MetLocation, TransferRules.Check(c.GetBoxSlotAtIndex(0), TradeTests.Sav(GameVersion.D)).Pokemon!.MetLocation);
 
-        Directory.Delete(_folder, true); // sin registro se perdió el lugar de encuentro: no sería legal
+        Directory.Delete(_folder, true); // como si lo hubiera movido una versión vieja de la app
         Directory.CreateDirectory(_folder);
-        Assert.False(TransferRules.Check(c.GetBoxSlotAtIndex(0), TradeTests.Sav(GameVersion.D)).Allowed);
+        var rebuilt = TransferRules.Check(c.GetBoxSlotAtIndex(0), TradeTests.Sav(GameVersion.D));
+        Assert.True(rebuilt.Allowed, rebuilt.Error);
+        Assert.Equal((before.PID, before.ID32, before.Version), (rebuilt.Pokemon!.PID, rebuilt.Pokemon.ID32, rebuilt.Pokemon.Version));
+        Assert.True(new LegalityAnalysis(rebuilt.Pokemon).Valid);
 
         // De Gen 7 a Gen 6 no se pierde nada, así que vuelve aunque no haya registro.
         var x = TradeTests.Sav(GameVersion.X);
@@ -107,6 +110,42 @@ public sealed class ReturnTests : IDisposable
             File.Delete(file);
         var back = TransferRules.Check(sun.GetBoxSlotAtIndex(0), TradeTests.Sav(GameVersion.X));
         Assert.True(back.Allowed, back.Error);
+    }
+
+    [Theory]
+    [InlineData(GameVersion.Pt, Species.Piplup, GameVersion.B)] // regalo
+    [InlineData(GameVersion.E, Species.Zigzagoon, GameVersion.D)] // salvaje de GBA
+    [InlineData(GameVersion.HG, Species.Sentret, GameVersion.W2)]
+    [InlineData(GameVersion.B, Species.Lillipup, GameVersion.X)]
+    public void Sin_registro_vuelve_con_su_origen(GameVersion home, Species species, GameVersion away)
+    {
+        var a = TradeTests.Sav(home);
+        var before = PutLegal(a, species, home);
+        var b = Move(a, TradeTests.Sav(away));
+        foreach (var file in Directory.GetFiles(_folder))
+            File.Delete(file);
+        var check = TransferRules.Check(b.GetBoxSlotAtIndex(0), TradeTests.Sav(home));
+        Assert.True(check.Allowed, check.Error);
+        Assert.Equal((before.PID, before.ID32, before.Version, before.EXP), (check.Pokemon!.PID, check.Pokemon.ID32, check.Pokemon.Version, check.Pokemon.EXP));
+    }
+
+    [Fact]
+    public void Las_cintas_del_juego_nuevo_se_recuperan_al_regresar()
+    {
+        var a = TradeTests.Sav(GameVersion.D);
+        PutLegal(a, Species.Bidoof, GameVersion.D);
+        var x = Move(a, TradeTests.Sav(GameVersion.X));
+        var pk = (PK6)x.GetBoxSlotAtIndex(0);
+        pk.RibbonChampionKalos = true;
+        x.SetBoxSlotAtIndex(pk, 0);
+        var d = Move(x, TradeTests.Sav(GameVersion.D));
+        Assert.False(((PK6)Move(TradeTests.Sav(GameVersion.D) is var other && PutLegal(other, Species.Bidoof, GameVersion.D) is not null ? other : a, TradeTests.Sav(GameVersion.X)).GetBoxSlotAtIndex(0)).RibbonChampionKalos);
+        var down = (PK4)d.GetBoxSlotAtIndex(0);
+        down.RibbonChampionSinnoh = true;
+        d.SetBoxSlotAtIndex(down, 0);
+        var up = (PK6)Move(d, TradeTests.Sav(GameVersion.Y)).GetBoxSlotAtIndex(0);
+        Assert.True(up.RibbonChampionKalos && up.RibbonChampionSinnoh);
+        Assert.True(new LegalityAnalysis(up).Valid);
     }
 
     [Fact]

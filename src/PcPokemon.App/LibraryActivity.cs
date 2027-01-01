@@ -59,10 +59,13 @@ public class LibraryActivity : Activity
         column.AddView(_status, Ui.Size(Ui.Match, Ui.Wrap));
 
         _tools = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-        _tools.AddView(Ui.Button(this, "Banco Pokémon", Casing.Bank.Case, Color.White, () => Open(null, null, true)), Ui.Size(0, Ui.Match, 1));
-        var mine = Ui.Size(0, Ui.Match, 1);
+        _tools.AddView(Ui.Button(this, "Banco", Casing.Bank.Case, Color.White, () => Open(null, null, true)), Ui.Size(0, Ui.Match, 1));
+        var mine = Ui.Size(0, Ui.Match, 1.3f);
         mine.LeftMargin = Ui.Dp(10);
         _tools.AddView(Ui.Button(this, "Mis Pokémon", Casing.Bank.Case, Color.White, () => StartActivity(new Intent(this, typeof(MineActivity)))), mine);
+        var guide = Ui.Size(0, Ui.Match, 0.8f);
+        guide.LeftMargin = Ui.Dp(10);
+        _tools.AddView(Ui.Button(this, "Guía", Casing.Bank.Case, Color.White, () => Guide.Show(_root)), guide);
         var bankSize = Ui.Size(Ui.Match, Ui.Dp(56));
         bankSize.SetMargins(Ui.Dp(16), 0, Ui.Dp(16), Ui.Dp(10));
         column.AddView(_tools, bankSize);
@@ -261,6 +264,7 @@ public class LibraryActivity : Activity
             }
             else
             {
+                options.Add(("Progreso y logros", () => ShowProgress(game)));
                 options.Add(("Mover al banco o traer", () => Open(game, null, true)));
                 options.Add(("Intercambiar con otro juego", () => { (_tradeSource, _tradeSlot, _console) = (game, null, null); Refresh(); }));
             }
@@ -269,6 +273,36 @@ public class LibraryActivity : Activity
         if (game.Rom is not null)
             options.Add((Launcher.GetChosen(game) is { } emulator ? $"Jugar en {emulator.Name}" : "Jugar", () => Play(game)));
         Dialogs.Show(_root, text, [.. options]);
+    }
+
+    private async void ShowProgress(GameEntry game)
+    {
+        var list = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        list.AddView(Ui.Text(this, game.Info.Title, 21, Ui.Ink, Ui.Pixel));
+        var summary = Ui.Text(this, "Leyendo la partida…", 16, Ui.Ink);
+        summary.SetLineSpacing(0, 1.2f);
+        list.AddView(summary);
+        Dialogs.Show(_root, list, ("Cerrar", null));
+        try
+        {
+            var (p, all) = await Task.Run(() =>
+            {
+                var sav = PcActivity.OpenGame(game).Save;
+                return (Progress.Get(sav), Progress.GetAchievements(sav, [.. Collection.Read(sav).Select(z => z.Pokemon)]));
+            });
+            var lines = new List<string>();
+            if (p.Badges is { } badges)
+                lines.Add($"Medallas: {badges} de {p.BadgeTotal}{(badges < p.BadgeTotal ? $", faltan {p.BadgeTotal - badges}" : "")}");
+            if (p.League is { } league)
+                lines.Add(league ? "Liga Pokémon: superada" : "Liga Pokémon: pendiente");
+            if (p.Species != 0)
+                lines.Add($"Pokédex: {p.Caught} capturados y {p.Seen} vistos, de {p.Species}");
+            lines.Add($"Logros: {all.Count(z => z.Done)} de {all.Count}");
+            summary.Text = string.Join("\n", lines);
+            foreach (var achievement in all.OrderBy(z => z.Done).ThenByDescending(z => (double)z.Got / z.Total))
+                list.AddView(Meter.Row(this, achievement.Title, achievement.Goal, achievement.Got, achievement.Total));
+        }
+        catch (Exception ex) { summary.Text = $"No se pudo leer la partida: {ex.Message}"; }
     }
 
     private void Open(GameEntry? first, GameEntry? second, bool bank = false)

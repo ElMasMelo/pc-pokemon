@@ -30,7 +30,7 @@ public sealed record Casing(Color Case, Color Dark)
 public static class Ui
 {
     public static readonly Color Paper = Color.ParseColor("#F8F8F0"), Ink = Color.ParseColor("#303848"), InkSoft = Color.ParseColor("#5A6274"),
-        Hand = Color.ParseColor("#F8B830"), Valid = Color.ParseColor("#38C070"), Alert = Color.ParseColor("#B02C28"), Male = Color.ParseColor("#2860B8"), Female = Color.ParseColor("#C03058");
+        Hand = Color.ParseColor("#F8B830"), Valid = Color.ParseColor("#38C070"), Done = Color.ParseColor("#1E7A44"), Alert = Color.ParseColor("#B02C28"), Male = Color.ParseColor("#2860B8"), Female = Color.ParseColor("#C03058");
 
     private static readonly float Density = Application.Context.Resources!.DisplayMetrics!.Density;
     public static int Dp(float value) => (int)(value * Density + 0.5f);
@@ -138,6 +138,41 @@ public sealed class Window(Color fill, Color border) : Drawable
     public override void SetAlpha(int alpha) => _paint.Alpha = alpha;
     public override void SetColorFilter(ColorFilter? filter) => _paint.SetColorFilter(filter);
     public override int Opacity => (int)Format.Translucent;
+}
+
+/// <summary>Fila con barra de avance, como la de experiencia del juego.</summary>
+public sealed class Meter(int got, int total) : Drawable
+{
+    private readonly Paint _paint = new();
+
+    public static View Row(Context context, string title, string detail, int got, int total)
+    {
+        bool done = got >= total;
+        var row = new LinearLayout(context) { Orientation = Orientation.Vertical };
+        row.SetPadding(0, Ui.Dp(12), 0, 0);
+        row.AddView(Ui.Text(context, done ? $"{title}: conseguido" : total == 1 ? title : $"{title}: {got} de {total}", 17, done ? Ui.Done : Ui.Ink, Ui.BodyBold));
+        row.AddView(Ui.Text(context, detail, 15, Ui.InkSoft));
+        var bar = new View(context) { Background = new Meter(got, total) };
+        var p = Ui.Size(Ui.Match, Ui.Dp(8));
+        p.TopMargin = Ui.Dp(4);
+        row.AddView(bar, p);
+        return row;
+    }
+
+    public override void Draw(Canvas canvas)
+    {
+        _paint.Color = Ui.Ink;
+        canvas.DrawRect(Bounds, _paint);
+        int px = Ui.Dp(2);
+        _paint.Color = new Color(0xC8, 0xCC, 0xD0);
+        canvas.DrawRect(Bounds.Left + px, Bounds.Top + px, Bounds.Right - px, Bounds.Bottom - px, _paint);
+        _paint.Color = Ui.Valid;
+        canvas.DrawRect(Bounds.Left + px, Bounds.Top + px, Bounds.Left + px + (Bounds.Width() - 2 * px) * (float)got / total, Bounds.Bottom - px, _paint);
+    }
+
+    public override void SetAlpha(int alpha) { }
+    public override void SetColorFilter(ColorFilter? filter) { }
+    public override int Opacity => (int)Format.Opaque;
 }
 
 /// <summary>Trama diagonal de la carcasa, como el fondo del Sistema de Almacenamiento.</summary>
