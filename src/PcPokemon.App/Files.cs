@@ -10,6 +10,8 @@ namespace PcPokemon.App;
 /// <param name="Parent">Identificador de la carpeta del documento.</param>
 public sealed record GameFile(string Path, string Name, long Size, long Modified, string? Document, string? Parent = null) : ISaveSource
 {
+    public DateTime Date => Document is null ? new DateTime(Modified, DateTimeKind.Utc).ToLocalTime() : DateTimeOffset.FromUnixTimeMilliseconds(Modified).LocalDateTime;
+
     public Stream OpenRead() => Document is null
         ? File.OpenRead(Path)
         : Application.Context.ContentResolver!.OpenInputStream(Uri.Parse(Document)!) ?? throw new IOException($"No se pudo abrir {Name}.");

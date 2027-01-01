@@ -19,7 +19,7 @@ public class LibraryActivity : Activity
     private GridView _grid = null!;
     private LinearLayout _filters = null!;
     private TextView _status = null!;
-    private LinearLayout _tools = null!;
+    private LinearLayout _tools = null!, _moreTools = null!;
     private readonly CardAdapter _adapter = new();
     private CancellationTokenSource? _scan;
     private string? _console;
@@ -64,12 +64,13 @@ public class LibraryActivity : Activity
         var mine = Ui.Size(0, Ui.Match, 1.3f);
         mine.LeftMargin = Ui.Dp(10);
         _tools.AddView(Ui.Button(this, "Mis Pokémon", Casing.Bank.Case, Color.White, () => StartActivity(new Intent(this, typeof(MineActivity)))), mine);
-        var guide = Ui.Size(0, Ui.Match, 0.8f);
+        column.AddView(_tools, ToolSize());
+        _moreTools = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        _moreTools.AddView(Ui.Button(this, "Partidas guardadas", Casing.Bank.Case, Color.White, () => OpenSaves(null)), Ui.Size(0, Ui.Match, 1.6f));
+        var guide = Ui.Size(0, Ui.Match, 0.7f);
         guide.LeftMargin = Ui.Dp(10);
-        _tools.AddView(Ui.Button(this, "Guía", Casing.Bank.Case, Color.White, () => Guide.Show(_root)), guide);
-        var bankSize = Ui.Size(Ui.Match, Ui.Dp(56));
-        bankSize.SetMargins(Ui.Dp(16), 0, Ui.Dp(16), Ui.Dp(10));
-        column.AddView(_tools, bankSize);
+        _moreTools.AddView(Ui.Button(this, "Guía", Casing.Bank.Case, Color.White, () => Guide.Show(_root)), guide);
+        column.AddView(_moreTools, ToolSize());
         _route = Ui.Button(this, "", Ui.Hand, Ui.Ink, () =>
         {
             MineActivity.StartRoute = true;
@@ -104,6 +105,25 @@ public class LibraryActivity : Activity
         Ui.FitSystemBars(_root, this);
         if (OperatingSystem.IsAndroidVersionAtLeast(33))
             OnBackInvokedDispatcher.RegisterOnBackInvokedCallback(0, new BackCallback(this));
+    }
+
+    private static LinearLayout.LayoutParams ToolSize()
+    {
+        var size = Ui.Size(Ui.Match, Ui.Dp(52));
+        size.SetMargins(Ui.Dp(16), 0, Ui.Dp(16), Ui.Dp(10));
+        return size;
+    }
+
+    /// <param name="game">Solo las de este juego; null para todas.</param>
+    private void OpenSaves(GameEntry? game)
+    {
+        if (!Scanner.HasStorageAccess())
+        {
+            AskForAccess(); // la lista vive en Documentos
+            return;
+        }
+        SavesActivity.Game = game;
+        StartActivity(new Intent(this, typeof(SavesActivity)));
     }
 
     private sealed class BackCallback(LibraryActivity owner) : Java.Lang.Object, Android.Window.IOnBackInvokedCallback
@@ -154,7 +174,7 @@ public class LibraryActivity : Activity
     }
 
     private void AskForAccess() => Dialogs.Show(_root,
-        "Para encontrar tus juegos y partidas, la app necesita permiso para leer y escribir archivos en el teléfono. Tus partidas no salen de él; solo se descargan las portadas.",
+        "Para encontrar tus juegos y partidas, la app necesita permiso para leer y escribir archivos en el teléfono. Tus partidas no salen de él, salvo que conectes una nube para guardarlas.",
         ("Ahora no", null), ("Dar permiso", RequestAccess));
 
     private void RequestAccess()
@@ -246,7 +266,7 @@ public class LibraryActivity : Activity
         else
             _status.Text = games.Count(z => z.Save is not null) is 1 ? "1 partida lista" : $"{games.Count(z => z.Save is not null)} partidas listas";
 
-        _tools.Visibility = _tradeSource is null ? ViewStates.Visible : ViewStates.Gone;
+        _tools.Visibility = _moreTools.Visibility = _tradeSource is null ? ViewStates.Visible : ViewStates.Gone;
 
         var consoles = GameCatalog.Consoles.Where(z => games.Any(g => g.Info.Console == z)).ToList();
         if (_console is not null && !consoles.Contains(_console))
@@ -283,7 +303,7 @@ public class LibraryActivity : Activity
         if (game.Save is null)
         {
             text += game.Problem is not null ? "\nEs una versión modificada: puedes jugarla, pero su PC no se puede abrir."
-                : "\nNo encontré su partida. Si ya guardaste en el juego, pulsa arriba el botón de buscar o conecta la carpeta de tu emulador.";
+                : "\nNo encontré su partida. Puedes importar una, por ejemplo la de tu PC. Si ya guardaste en el juego, pulsa arriba el botón de buscar o conecta la carpeta de tu emulador.";
         }
         else
         {
@@ -299,6 +319,8 @@ public class LibraryActivity : Activity
             }
             options.Add(("Abrir PC", () => Open(game, null)));
         }
+        if (game.CanImport || game.Save is not null)
+            options.Insert(1, ("Importar o guardar partida", () => OpenSaves(game)));
         if (game.Rom is not null)
             options.Add((Launcher.GetChosen(game) is { } emulator ? $"Jugar en {emulator.Name}" : "Jugar", () => Play(game)));
         Dialogs.Show(_root, text, [.. options]);

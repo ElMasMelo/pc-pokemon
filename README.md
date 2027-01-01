@@ -3,6 +3,8 @@
 App de Android que encuentra tus juegos de Pokémon, los abre en tu emulador y te deja mover e intercambiar Pokémon entre tus propias partidas.
 
 - **Biblioteca**: detecta ROMs y partidas, con portada. «Jugar» abre el emulador que elijas la primera vez.
+- **Partidas guardadas**: importa las de tu PC (desde Drive, el teléfono o por cable), las adapta al emulador que usas y las carga en su juego. También guarda copias y las descarga con el formato y el nombre que espera un emulador de PC.
+- **Nube sin registro**: las partidas van a un solo `.zip` que creas en tu propio Drive, OneDrive u otro servicio con el selector de Android. La app no ve tu cuenta ni tus otros archivos.
 - **Mis Pokémon**: busca en todas tus partidas y en el banco, dice qué especies te faltan y dónde aparecen, y cuáles pueden evolucionar por intercambio.
 - **Plan de Pokédex**: elige un juego y cada especie que le falta dice la vía más corta: evolucionar uno que tienes, traerlo de otra partida o capturarlo.
 - **Rutas de cintas**: elige un Pokémon y te dice por qué juegos pasarlo, en qué orden y qué cintas, ligas y concursos le quedan; o elige el objetivo y te dice cuáles de los tuyos pueden reunir más. Con «Seguir esta ruta», la biblioteca te recuerda el próximo paso.
@@ -35,6 +37,21 @@ La biblioteca se abre con los últimos juegos encontrados y solo revisa sus carp
 | Switch | Eden | «Conectar carpeta» |
 
 Con un Adreno 710, Eden se cierra con el controlador de Qualcomm: hay que instalar uno de Turnip en sus ajustes.
+
+## Traer partidas del PC
+
+En «Partidas guardadas», pulsa «Importar archivo». Por cable, también puedes copiarlas a `Documentos/PcPokemon/Partidas` y aparecen en la lista.
+
+| Consola | Archivo del PC |
+| --- | --- |
+| GB, GBC, GBA | `.sav` o `.srm` |
+| DS | `.sav` de melonDS o `.dsv` de DeSmuME |
+| 3DS | `main`, de la carpeta de datos guardados del juego |
+| N64 | `.fla`, `.sra` o el `.srm` de RetroArch |
+| GameCube | `.gci`, de la misma región que tu juego |
+| Switch | `main`, o `SaveData.bin` en Diamante Brillante y Perla Reluciente |
+
+Los estados rápidos no son partidas y no se pueden importar. Si el juego nunca se abrió en el emulador, ábrelo una vez antes para que cree su carpeta.
 
 ## Compilar
 

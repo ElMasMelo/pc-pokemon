@@ -105,6 +105,22 @@ public static class SaveTransaction
         }
     }
 
+    /// <summary>Cambia el archivo entero por otra partida; si falla, lo deja como estaba.</summary>
+    public static string? Replace(ISaveSource file, byte[] old, byte[] data)
+    {
+        try
+        {
+            Write(file, data);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            try { Write(file, old); }
+            catch (Exception) { return $"Falló la escritura y no se pudo dejar como estaba. Usa «Deshacer un cambio». {ex.Message}"; }
+            return $"No se pudo escribir y todo quedó como estaba: {ex.Message}";
+        }
+    }
+
     internal static void Write(ISaveSource file, byte[] data)
     {
         file.Write(data);

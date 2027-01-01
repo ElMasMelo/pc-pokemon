@@ -252,3 +252,44 @@ public static class Dialogs
         return true;
     }
 }
+
+/// <param name="Smooth">La imagen es una portada, no un sprite de píxeles.</param>
+public sealed record Row(Func<Bitmap?> Sprite, string Title, string Detail, Action Open, bool Smooth = false);
+
+/// <summary>Lista con imagen a la izquierda y dos líneas de texto.</summary>
+public sealed class RowAdapter : BaseAdapter<Row>
+{
+    public IReadOnlyList<Row> Rows = [];
+    public override int Count => Rows.Count;
+    public override Row this[int position] => Rows[position];
+    public override long GetItemId(int position) => position;
+
+    public override View GetView(int position, View? convert, ViewGroup? parent)
+    {
+        var view = convert as LinearLayout ?? Create(parent!.Context!);
+        var row = Rows[position];
+        var image = (ImageView)view.GetChildAt(0)!;
+        if (row.Smooth)
+            image.SetImageBitmap(row.Sprite());
+        else
+            image.SetImageDrawable(Ui.Sharp(row.Sprite()));
+        var texts = (LinearLayout)view.GetChildAt(1)!;
+        ((TextView)texts.GetChildAt(0)!).Text = row.Title;
+        ((TextView)texts.GetChildAt(1)!).Text = row.Detail;
+        return view;
+    }
+
+    private static LinearLayout Create(Context context)
+    {
+        var view = new LinearLayout(context) { Orientation = Orientation.Horizontal, Background = Ui.Pressable(new Window(Ui.Paper, Ui.Ink)) };
+        view.SetGravity(GravityFlags.CenterVertical);
+        view.SetPadding(Ui.Dp(10), Ui.Dp(8), Ui.Dp(10), Ui.Dp(8));
+        view.AddView(new ImageView(context), Ui.Size(Ui.Dp(56), Ui.Dp(48)));
+        var texts = new LinearLayout(context) { Orientation = Orientation.Vertical };
+        texts.SetPadding(Ui.Dp(10), 0, 0, 0);
+        texts.AddView(Ui.Text(context, "", 18, Ui.Ink, Ui.Pixel));
+        texts.AddView(Ui.Text(context, "", 15, Ui.InkSoft));
+        view.AddView(texts, Ui.Size(0, Ui.Wrap, 1));
+        return view;
+    }
+}

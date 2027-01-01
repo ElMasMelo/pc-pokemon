@@ -10,6 +10,11 @@ namespace PcPokemon.App;
 /// <param name="Problem">Motivo por el que solo se puede ver, o null.</param>
 public sealed record GameEntry(GameVersion Version, GameFile? Save, GameFile? Rom, string Trainer, string PlayTime, string Emulator, string? Problem)
 {
+    /// <summary>La partida de un juego original no sirve en un hack; una dañada sí se puede reemplazar.</summary>
+    public bool CanImport => Problem?.StartsWith("La ROM", StringComparison.Ordinal) != true;
+    /// <summary>Una partida suelta, por ejemplo copiada del PC: el emulador no la lee porque no se llama como la ROM.</summary>
+    public bool IsLoose => Save is not null && Info.Console is "Game Boy" or "Game Boy Color" or "Game Boy Advance" or "Nintendo DS"
+        && (Rom is null || !Scanner.BaseName(Save!.Name).Equals(Scanner.BaseName(Rom.Name), StringComparison.OrdinalIgnoreCase));
     public GameInfoEntry Info => GameCatalog.Get(Version);
     /// <summary>Un hack se muestra con el nombre de su archivo, no con el del juego en que se basa.</summary>
     public string Title => Save is null && Problem is not null ? Path.GetFileNameWithoutExtension(Rom!.Name) : Info.Title;
@@ -55,7 +60,7 @@ public static class Scanner
     /// <param name="searching">Se llama si hace falta la búsqueda completa.</param>
     public static void Scan(bool full, Action searching, CancellationToken token)
     {
-        var access = $"{HasStorageAccess()};{string.Join(";", Application.Context.ContentResolver!.PersistedUriPermissions.Select(z => z.Uri!.ToString()).Order(StringComparer.Ordinal))}";
+        var access = $"{HasStorageAccess()};{string.Join(";", Trees.Select(z => z.ToString()).Order(StringComparer.Ordinal))}";
         var index = LoadIndex();
         List<Item>? items = null;
         if (!full && Prefs.Get("scan-full") is null && index is not null && index.Access == access)
@@ -77,9 +82,29 @@ public static class Scanner
     private static IEnumerable<GameFile> WalkAll(CancellationToken token)
     {
         IEnumerable<GameFile> files = HasStorageAccess() ? FileWalker.WalkStorage(token) : [];
-        foreach (var permission in Application.Context.ContentResolver!.PersistedUriPermissions)
-            files = files.Concat(FileWalker.WalkTree(permission.Uri!, token));
+        foreach (var tree in Trees)
+            files = files.Concat(FileWalker.WalkTree(tree, token));
         return files;
+    }
+
+    /// <summary>Carpetas conectadas. El archivo de la nube también tiene permiso guardado, pero no es una carpeta.</summary>
+    private static IEnumerable<Android.Net.Uri> Trees => Application.Context.ContentResolver!.PersistedUriPermissions.Select(z => z.Uri!).Where(Android.Provider.DocumentsContract.IsTreeUri);
+
+    /// <summary>Dónde leerá el emulador una partida nueva de este juego.</summary>
+    /// <returns>null si aún no creó el archivo y no se sabe dónde lo hará.</returns>
+    public static GameFile? FindTarget(GameEntry game, CancellationToken token = default)
+    {
+        if (game.Save is not null && !game.IsLoose)
+            return game.Save;
+        if (game.Rom is not { } rom)
+            return null;
+        bool IsTarget(GameFile file) => RomIdentifier.IsSavePath(file.Path, game.Version)
+            || (SaveExtensions.Contains(Path.GetExtension(file.Name)) && BaseName(file.Name).Equals(BaseName(rom.Name), StringComparison.OrdinalIgnoreCase));
+        if (FileWalker.ListSiblings(rom).Concat(WalkAll(token)).FirstOrDefault(IsTarget) is { } found)
+            return found;
+        // melonDS la busca junto a la ROM; los demás usan carpetas que dependen de sus ajustes.
+        return rom.Document is null && Launcher.GetChosen(game)?.Name.StartsWith("melon", StringComparison.Ordinal) == true
+            ? new(Path.ChangeExtension(rom.Path, ".sav"), Path.ChangeExtension(rom.Name, ".sav"), 0, 0, null) : null;
     }
 
     /// <returns>null si falta algún juego y hay que buscar en todas partes.</returns>
@@ -194,7 +219,7 @@ public static class Scanner
     }
 
     /// <summary>"Juego.gba.sav" y "Juego.sav" pertenecen a "Juego.gba".</summary>
-    private static string BaseName(string name)
+    internal static string BaseName(string name)
     {
         name = Path.GetFileNameWithoutExtension(name);
         return RomIdentifier.Extensions.Contains(Path.GetExtension(name)) ? Path.GetFileNameWithoutExtension(name) : name;

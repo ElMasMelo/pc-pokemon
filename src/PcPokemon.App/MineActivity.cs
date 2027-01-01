@@ -19,7 +19,6 @@ public sealed record Found(PKM Pokemon, GameEntry? Game, Slot Slot, string Place
 [Activity(WindowSoftInputMode = SoftInput.AdjustResize | SoftInput.StateHidden, ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.SmallestScreenSize | ConfigChanges.ScreenLayout | ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden)]
 public class MineActivity : Activity
 {
-    private sealed record Row(Func<Bitmap?> Sprite, string Title, string Detail, Action Open);
     private sealed record GameData(GameEntry Game, IPersonalTable Personal, IReadOnlyList<Found> Pokemon, IReadOnlyList<(Found Pokemon, ushort Species, ushort Partner)> Evolutions, bool Daycare);
 
     private static readonly string[] Tabs = ["Buscar", "Me faltan", "Evolucionan", "Shiny", "Cintas"];
@@ -536,38 +535,5 @@ public class MineActivity : Activity
             return result;
         });
         body.Text = $"{name}\n\n{(lines.Count == 0 ? "No aparece en la naturaleza en tus juegos: se consigue por evento, huevo o intercambio." : string.Join("\n\n", lines))}";
-    }
-
-    private sealed class RowAdapter : BaseAdapter<Row>
-    {
-        public IReadOnlyList<Row> Rows = [];
-        public override int Count => Rows.Count;
-        public override Row this[int position] => Rows[position];
-        public override long GetItemId(int position) => position;
-
-        public override View GetView(int position, View? convert, ViewGroup? parent)
-        {
-            var view = convert as LinearLayout ?? Create(parent!.Context!);
-            var row = Rows[position];
-            ((ImageView)view.GetChildAt(0)!).SetImageDrawable(Ui.Sharp(row.Sprite()));
-            var texts = (LinearLayout)view.GetChildAt(1)!;
-            ((TextView)texts.GetChildAt(0)!).Text = row.Title;
-            ((TextView)texts.GetChildAt(1)!).Text = row.Detail;
-            return view;
-        }
-
-        private static LinearLayout Create(Context context)
-        {
-            var view = new LinearLayout(context) { Orientation = Orientation.Horizontal, Background = Ui.Pressable(new Window(Ui.Paper, Ui.Ink)) };
-            view.SetGravity(GravityFlags.CenterVertical);
-            view.SetPadding(Ui.Dp(10), Ui.Dp(8), Ui.Dp(10), Ui.Dp(8));
-            view.AddView(new ImageView(context), Ui.Size(Ui.Dp(56), Ui.Dp(48)));
-            var texts = new LinearLayout(context) { Orientation = Orientation.Vertical };
-            texts.SetPadding(Ui.Dp(10), 0, 0, 0);
-            texts.AddView(Ui.Text(context, "", 18, Ui.Ink, Ui.Pixel));
-            texts.AddView(Ui.Text(context, "", 15, Ui.InkSoft));
-            view.AddView(texts, Ui.Size(0, Ui.Wrap, 1));
-            return view;
-        }
     }
 }

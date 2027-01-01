@@ -132,6 +132,16 @@ public static partial class RomIdentifier
         return new(null, false);
     }
 
+    private static readonly Dictionary<GameVersion, string> Titles3DS = new()
+    {
+        [X] = "00055d00", [Y] = "00055e00", [OR] = "0011c400", [AS] = "0011c500", [SN] = "00164800", [MN] = "00175e00", [US] = "001b5000", [UM] = "001b5100",
+    };
+
+    /// <summary>El archivo es donde un emulador de 3DS o Switch guarda ese juego, aunque todavía no haya una partida dentro.</summary>
+    public static bool IsSavePath(string path, GameVersion version) => Titles3DS.TryGetValue(version, out var id)
+        ? path.EndsWith($"/title/00040000/{id}/data/00000001/main", StringComparison.OrdinalIgnoreCase)
+        : path.Contains("/save/", StringComparison.OrdinalIgnoreCase) && Path.GetFileName(path) is "main" or "SaveData.bin" && FromTitleId(path) == version;
+
     /// <summary>Los emuladores de Switch guardan cada partida en una carpeta con el ID del juego.</summary>
     public static GameVersion? FromTitleId(string path)
     {
