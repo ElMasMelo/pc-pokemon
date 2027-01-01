@@ -78,10 +78,11 @@ public class MineActivity : Activity
         column.AddView(_status, Ui.Size(Ui.Match, Ui.Wrap));
 
         var list = new ListView(this) { Adapter = _adapter, DividerHeight = Ui.Dp(6), Divider = new Android.Graphics.Drawables.ColorDrawable(Color.Transparent) };
+        list.SetPadding(Ui.Dp(12), 0, Ui.Dp(12), Ui.Dp(8));
+        list.SetClipToPadding(false);
         list.SetSelector(Android.Resource.Color.Transparent);
         list.ItemClick += (_, e) => { Sfx.Play("select"); _adapter.Rows[e.Position].Open(); };
-        column.AddView(list, Ui.Size(Ui.Match, 0, 1));
-        _root.AddView(column, new FrameLayout.LayoutParams(Ui.Match, Ui.Match));
+        _root.AddView(new SplitLayout(this, column, list), new FrameLayout.LayoutParams(Ui.Match, Ui.Match));
         SetContentView(_root);
         Ui.FitSystemBars(_root, this);
         if (OperatingSystem.IsAndroidVersionAtLeast(33))

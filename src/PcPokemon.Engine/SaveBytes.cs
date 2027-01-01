@@ -53,6 +53,13 @@ public static class SaveBytes
     private static LoadedSave? Slice(byte[] data, int offset, int size)
         => SaveUtil.TryGetSaveFile(data.AsSpan(offset, size).ToArray(), out var sav) && sav is SAV_STADIUM or SAV1StadiumJ ? new LoadedSave(sav, data, offset) : null;
 
+    /// <summary>
+    /// PKHeX también suma los bloques opcionales de GBA (combate grabado, e-Reader). El juego los ignora si no cuadran:
+    /// la partida solo está dañada si falla uno de sus sectores.
+    /// </summary>
+    public static bool IsIntact(SaveFile sav) => sav.ChecksumsValid
+        || (sav is SAV3 && !sav.ChecksumInfo.Split('\n').Any(z => z.StartsWith("Sector", StringComparison.Ordinal)));
+
     public static byte[] Serialize(SaveFile sav)
     {
         if (sav is IStorageCleanup cleanup)

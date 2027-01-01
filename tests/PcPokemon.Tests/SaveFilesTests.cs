@@ -65,6 +65,19 @@ public class SaveFilesTests
         Assert.True(SaveFiles.Matches(GameVersion.RBY, GameVersion.RD));
     }
 
+    /// <summary>Visto en una partida real de 132 horas: el combate grabado no cuadraba y el juego la abría igual.</summary>
+    [Fact]
+    public void BrokenRecordedBattleIsNotABrokenSave()
+    {
+        var data = Bytes(GameVersion.E);
+        data[0x1F100] ^= 1;
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(0x1FFF8), 0x08012025);
+        Assert.False(SaveBytes.Load(data, "x.sav")!.Save.ChecksumsValid);
+        var save = SaveFiles.Read(data, "x.sav", Date)!;
+        Assert.Equal(data, save.Data);
+        Assert.Equal(data, SaveFiles.Fit(save, [], "x.srm"));
+    }
+
     [Fact]
     public void PcNamesAreTheOnesEmulatorsLookFor()
     {

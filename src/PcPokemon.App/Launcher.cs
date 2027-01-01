@@ -11,7 +11,11 @@ namespace PcPokemon.App;
 public enum LaunchKind { View, PathExtra, UriExtra, RetroArch, OwnFolder, OnlyOpen }
 
 /// <param name="Argument">Nombre del dato que lleva el juego; con <see cref="LaunchKind.View"/>, la acción si no es la habitual.</param>
-public sealed record Emulator(string Name, string Package, string Activity, LaunchKind Kind, string Argument, string[] Consoles);
+public sealed record Emulator(string Name, string Package, string Activity, LaunchKind Kind, string Argument, string[] Consoles)
+{
+    /// <summary>My Boy! y My OldBoy! guardan en Android/data sin forma de compartirlo: ninguna otra app puede leer ni escribir ahí.</summary>
+    public bool IsClosed => Package.StartsWith("com.fastemulator.", StringComparison.Ordinal);
+}
 
 /// <summary>Abre el juego en el emulador elegido. Los datos de cada uno salen de las reglas públicas de ES-DE y del código de cada emulador.</summary>
 public static class Launcher
@@ -73,6 +77,18 @@ public static class Launcher
 
     public static void Choose(GameEntry game, Emulator emulator) => Prefs.Set(Key(game.Rom!), emulator.Package);
 
+    /// <summary>Un emulador para ese juego cuyas partidas sí se pueden leer.</summary>
+    public static Emulator? GetOpenAlternative(GameEntry game) => GetInstalled(game.Info.Console).Find(z => z.Kind == LaunchKind.RetroArch);
+
+    /// <summary>Archivo que usará RetroArch con el núcleo que elige esta app; null si aún no creó su carpeta de partidas.</summary>
+    // shortcut: supone la carpeta de serie, leer savefile_directory si alguien la cambia (su configuración está en Android/data).
+    public static string? GetRetroArchSave(GameEntry game, Emulator emulator)
+    {
+        var folder = $"{Android.OS.Environment.ExternalStorageDirectory!.AbsolutePath}/Android/media/{emulator.Package}/RetroArch/saves";
+        var core = game.Info.Console switch { "Game Boy" or "Game Boy Color" => "Gambatte", "Game Boy Advance" => "mGBA", _ => null };
+        return emulator.Kind == LaunchKind.RetroArch && core is not null && Directory.Exists(folder) ? $"{folder}/{core}/{Path.GetFileNameWithoutExtension(game.Rom!.Name)}.srm" : null;
+    }
+
     /// <returns>true si el juego se pidió directamente; false si solo se pudo abrir el emulador.</returns>
     public static bool Launch(Context context, GameEntry game, Emulator emulator)
     {
@@ -114,6 +130,9 @@ public static class Launcher
     private static string? GetRetroArchPath(string path, string package) => FindOwnFolder(path, package) is { } own
         ? $"saf://{own.Tree.ToString()!.Replace("%", "%25").Replace("/", "%2F")}/{own.Inside}"
         : Application.Context.PackageManager!.GetPackageInfo(package, PackageInfoFlags.Permissions)!.RequestedPermissions?.Contains(Android.Manifest.Permission.ManageExternalStorage) == true ? path : null;
+
+    /// <summary>La versión de RetroArch de Play Store no abre nada hasta que el usuario le autoriza la carpeta de las ROMs.</summary>
+    public static bool NeedsFolder(GameEntry game, Emulator emulator) => emulator.Kind == LaunchKind.RetroArch && game.Rom is { Document: null } rom && GetRetroArchPath(rom.Path, emulator.Package) is null;
 
     private static Intent? BuildIntent(GameEntry game, Emulator emulator)
     {

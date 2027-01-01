@@ -32,7 +32,7 @@ public static class SaveFiles
 
     private static StoredSave? Describe(byte[] data, string name, DateTime date)
     {
-        if (SaveBytes.Load(data, name)?.Save is not { ChecksumsValid: true } sav)
+        if (SaveBytes.Load(data, name)?.Save is not { } sav || !SaveBytes.IsIntact(sav))
             return null;
         var game = GameCatalog.Get(sav);
         if (game.Console == "Otros")

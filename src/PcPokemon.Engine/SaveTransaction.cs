@@ -143,7 +143,7 @@ public static class SaveTransaction
     }
 
     private static bool IsFaithful(SaveFile expected, byte[] data, string name) => SaveBytes.Load(data, name)?.Save is { } actual
-        && actual.GetType() == expected.GetType() && actual.ChecksumsValid && Contents(actual).SequenceEqual(Contents(expected));
+        && actual.GetType() == expected.GetType() && SaveBytes.IsIntact(actual) && Contents(actual).SequenceEqual(Contents(expected));
 
     /// <summary>Mismos Pokémon, sin importar la casilla: los juegos de GB compactan las cajas al guardar.</summary>
     private static IEnumerable<(ushort, uint, uint)> Contents(SaveFile sav)

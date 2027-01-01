@@ -40,7 +40,8 @@ public class LibraryActivity : Activity
         var bar = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         bar.SetGravity(GravityFlags.CenterVertical);
         bar.SetPadding(Ui.Dp(16), Ui.Dp(8), Ui.Dp(8), Ui.Dp(4));
-        bar.AddView(Ui.Text(this, "PC Pokémon", 28, Color.White, Ui.Pixel), Ui.Size(0, Ui.Wrap, 1));
+        var title = Ui.Text(this, "PC Pokémon", 28, Color.White, Ui.Pixel);
+        bar.AddView(title, Ui.Size(0, Ui.Wrap, 1));
         ImageButton sound = null!;
         sound = Ui.Icon(this, Sfx.Muted ? Resource.Drawable.ic_mute : Resource.Drawable.ic_sound, "Activar o silenciar sonidos", () =>
         {
@@ -60,16 +61,16 @@ public class LibraryActivity : Activity
         column.AddView(_status, Ui.Size(Ui.Match, Ui.Wrap));
 
         _tools = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-        _tools.AddView(Ui.Button(this, "Banco", Casing.Bank.Case, Color.White, () => Open(null, null, true)), Ui.Size(0, Ui.Match, 1));
+        _tools.AddView(Ui.Tool(this, "Banco", Casing.Bank.Case, Color.White, () => Open(null, null, true)), Ui.Size(0, Ui.Match, 1));
         var mine = Ui.Size(0, Ui.Match, 1.3f);
         mine.LeftMargin = Ui.Dp(10);
-        _tools.AddView(Ui.Button(this, "Mis Pokémon", Casing.Bank.Case, Color.White, () => StartActivity(new Intent(this, typeof(MineActivity)))), mine);
+        _tools.AddView(Ui.Tool(this, "Mis Pokémon", Casing.Bank.Case, Color.White, () => StartActivity(new Intent(this, typeof(MineActivity)))), mine);
         column.AddView(_tools, ToolSize());
         _moreTools = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-        _moreTools.AddView(Ui.Button(this, "Partidas guardadas", Casing.Bank.Case, Color.White, () => OpenSaves(null)), Ui.Size(0, Ui.Match, 1.6f));
+        _moreTools.AddView(Ui.Tool(this, "Partidas guardadas", Casing.Bank.Case, Color.White, () => OpenSaves(null)), Ui.Size(0, Ui.Match, 1.6f));
         var guide = Ui.Size(0, Ui.Match, 0.7f);
         guide.LeftMargin = Ui.Dp(10);
-        _moreTools.AddView(Ui.Button(this, "Guía", Casing.Bank.Case, Color.White, () => Guide.Show(_root)), guide);
+        _moreTools.AddView(Ui.Tool(this, "Guía", Casing.Bank.Case, Color.White, () => Guide.Show(_root)), guide);
         column.AddView(_moreTools, ToolSize());
         _route = Ui.Button(this, "", Ui.Hand, Ui.Ink, () =>
         {
@@ -86,11 +87,11 @@ public class LibraryActivity : Activity
         _filters.SetPadding(Ui.Dp(12), 0, Ui.Dp(12), Ui.Dp(8));
         var scroller = new HorizontalScrollView(this) { HorizontalScrollBarEnabled = false };
         scroller.AddView(_filters);
-        column.AddView(scroller, Ui.Size(Ui.Match, Ui.Wrap));
+        var main = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        main.AddView(scroller, Ui.Size(Ui.Match, Ui.Wrap));
 
         _grid = new GridView(this) { Adapter = _adapter, StretchMode = StretchMode.StretchColumnWidth };
         _grid.SetNumColumns(-1); // auto_fit
-        _grid.SetColumnWidth(Ui.Dp(156));
         _grid.SetHorizontalSpacing(Ui.Dp(12));
         _grid.SetVerticalSpacing(Ui.Dp(12));
         _grid.SetPadding(Ui.Dp(16), Ui.Dp(4), Ui.Dp(16), Ui.Dp(24));
@@ -98,9 +99,15 @@ public class LibraryActivity : Activity
         _grid.SetSelector(Android.Resource.Color.Transparent);
         _grid.ItemClick += (_, e) => Pick(_adapter.Items[e.Position]);
         _grid.ItemLongClick += (_, e) => ShowOptions(_adapter.Items[e.Position]);
-        column.AddView(_grid, Ui.Size(Ui.Match, 0, 1));
+        main.AddView(_grid, Ui.Size(Ui.Match, 0, 1));
 
-        _root.AddView(column, new FrameLayout.LayoutParams(Ui.Match, Ui.Match));
+        _root.AddView(new SplitLayout(this, column, main, wide =>
+        {
+            title.Visibility = wide ? ViewStates.Gone : ViewStates.Visible;
+            _filters.SetPadding(Ui.Dp(12), Ui.Dp(wide ? 8 : 0), Ui.Dp(12), Ui.Dp(8));
+            _grid.SetColumnWidth(Ui.Dp(wide ? 230 : 156));
+            _adapter.NotifyDataSetChanged(); // la tarjeta cambia de forma
+        }), new FrameLayout.LayoutParams(Ui.Match, Ui.Match));
         SetContentView(_root);
         Ui.FitSystemBars(_root, this);
         if (OperatingSystem.IsAndroidVersionAtLeast(33))
@@ -302,7 +309,9 @@ public class LibraryActivity : Activity
         var text = game.Title;
         if (game.Save is null)
         {
-            text += game.Problem is not null ? "\nEs una versión modificada: puedes jugarla, pero su PC no se puede abrir."
+            text += game.Problem is null && Launcher.GetChosen(game) is { IsClosed: true } closed
+                ? $"\n{closed.Name} guarda en una carpeta que Android no deja abrir a otras apps, así que su partida no se ve aquí. {(Launcher.GetOpenAlternative(game) is { } other ? $"Con {other.Name} sí: mantén pulsado el juego para cambiar de emulador." : "Con RetroArch sí.")}"
+                : game.Problem is not null ? "\nEs una versión modificada: puedes jugarla, pero su PC no se puede abrir."
                 : "\nNo encontré su partida. Puedes importar una, por ejemplo la de tu PC. Si ya guardaste en el juego, pulsa arriba el botón de buscar o conecta la carpeta de tu emulador.";
         }
         else
@@ -391,6 +400,9 @@ public class LibraryActivity : Activity
     {
         if (Launcher.GetChosen(game) is not { } emulator)
             ChooseEmulator(game);
+        else if (Launcher.NeedsFolder(game, emulator))
+            Dialogs.Show(_root, $"{emulator.Name} aún no tiene permiso para abrir tus juegos. Solo hace falta una vez:\n\n1. En {emulator.Name}, toca «Cargar contenido» y luego «Abrir…».\n2. Entra en la carpeta {System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(game.Rom!.Path))}, donde está este juego, y pulsa «Usar esta carpeta».\n3. Vuelve aquí y pulsa Jugar.",
+                ("Cancelar", null), ($"Abrir {emulator.Name}", () => Launcher.Launch(this, game, emulator)));
         else if (Launcher.Launch(this, game, emulator))
         {
             if (game.Save is null)
@@ -607,30 +619,46 @@ public sealed class GameCard : LinearLayout
     private readonly ImageView _cover;
     private readonly TextView _title, _detail;
     private GameEntry? _game;
+    private bool? _wide;
 
     public GameCard(Context context) : base(context)
     {
-        Orientation = Orientation.Vertical;
         SetPadding(Ui.Dp(8), Ui.Dp(8), Ui.Dp(8), Ui.Dp(10));
         _cover = new ImageView(context);
         _cover.SetScaleType(ImageView.ScaleType.FitCenter);
-        AddView(_cover, Ui.Size(Ui.Match, Ui.Dp(150)));
+        AddView(_cover);
         _title = Ui.Text(context, "", 18, Color.White, Ui.Pixel);
         _title.SetMinLines(2);
         _title.SetMaxLines(2);
         _title.SetPadding(Ui.Dp(2), Ui.Dp(6), 0, 0);
-        AddView(_title, Ui.Size(Ui.Match, Ui.Wrap));
+        var texts = new LinearLayout(context) { Orientation = Orientation.Vertical };
+        texts.AddView(_title, Ui.Size(Ui.Match, Ui.Wrap));
         _detail = Ui.Text(context, "", 14, Color.White);
         _detail.SetMinLines(2);
         _detail.SetMaxLines(2);
         _detail.Ellipsize = Android.Text.TextUtils.TruncateAt.End;
         _detail.SetPadding(Ui.Dp(2), Ui.Dp(2), 0, 0);
-        AddView(_detail, Ui.Size(Ui.Match, Ui.Wrap));
+        texts.AddView(_detail, Ui.Size(Ui.Match, Ui.Wrap));
+        AddView(texts);
+    }
+
+    /// <summary>En horizontal la portada va al lado del texto: así caben varias filas.</summary>
+    private void Arrange(bool wide)
+    {
+        if (_wide == wide)
+            return;
+        _wide = wide;
+        Orientation = wide ? Orientation.Horizontal : Orientation.Vertical;
+        _cover.LayoutParameters = wide ? Ui.Size(Ui.Dp(84), Ui.Dp(88)) : Ui.Size(Ui.Match, Ui.Dp(150));
+        var texts = GetChildAt(1)!;
+        texts.LayoutParameters = wide ? Ui.Size(0, Ui.Wrap, 1) : Ui.Size(Ui.Match, Ui.Wrap);
+        texts.SetPadding(Ui.Dp(wide ? 8 : 0), 0, 0, 0);
     }
 
     public async void Bind(GameEntry game)
     {
         _game = game;
+        Arrange(Ui.IsWide(Context!));
         var color = new Color(unchecked((int)game.Info.Color));
         // Se oscurece hasta que el texto blanco se lea bien sobre cualquier edición.
         while (0.2126 * color.R + 0.7152 * color.G + 0.0722 * color.B > 95)

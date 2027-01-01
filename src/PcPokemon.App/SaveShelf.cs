@@ -58,6 +58,13 @@ public static class SaveShelf
         File.SetLastWriteTime(path, save.Date);
     }
 
+    /// <summary>My Boy! solo acepta partidas desde una carpeta con este nombre, que el usuario le señala en sus ajustes.</summary>
+    public static void PrepareForMyBoy(StoredSave save, GameEntry game)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(Vault.Folder, "MyBoy", "save")).FullName;
+        File.WriteAllBytes(Path.Combine(folder, Path.GetFileNameWithoutExtension(game.Rom!.Name) + ".sav"), save.Data);
+    }
+
     /// <summary>Pone la partida donde la lee el emulador, con copia de lo que hubiera.</summary>
     /// <returns>null si salió bien, o el motivo del fallo.</returns>
     public static string? Apply(StoredSave save, GameEntry game, GameFile target)
@@ -76,6 +83,8 @@ public static class SaveShelf
                 Directory.CreateDirectory(Replaced);
                 File.WriteAllBytes(Path.Combine(Replaced, $"{DateTime.Now:yyyy-MM-dd HH-mm-ss} {game.Version} {target.Name}"), old);
             }
+            if (isNew)
+                Directory.CreateDirectory(Path.GetDirectoryName(target.Path)!);
             var error = SaveTransaction.Replace(target, old, data);
             if (error is not null && isNew)
                 File.Delete(target.Path);

@@ -45,10 +45,10 @@ public class SavesActivity : Activity
         column.AddView(bar, Ui.Size(Ui.Match, Ui.Wrap));
 
         var tools = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-        tools.AddView(Ui.Button(this, "Importar archivo", Ui.Hand, Ui.Ink, PickFile), Ui.Size(0, Ui.Match, 1));
+        tools.AddView(Ui.Tool(this, "Importar archivo", Ui.Hand, Ui.Ink, PickFile), Ui.Size(0, Ui.Match, 1));
         var save = Ui.Size(0, Ui.Match, 1);
         save.LeftMargin = Ui.Dp(10);
-        tools.AddView(Ui.Button(this, "Guardar la actual", Casing.Bank.Case, Color.White, SaveCurrent), save);
+        tools.AddView(Ui.Tool(this, "Guardar la actual", Casing.Bank.Case, Color.White, SaveCurrent), save);
         column.AddView(tools, ToolSize());
         _cloud = Ui.Button(this, "", Casing.Bank.Case, Color.White, ShowCloud);
         column.AddView(_cloud, ToolSize());
@@ -59,10 +59,11 @@ public class SavesActivity : Activity
         column.AddView(_status, Ui.Size(Ui.Match, Ui.Wrap));
 
         var list = new ListView(this) { Adapter = _adapter, DividerHeight = Ui.Dp(6), Divider = new Android.Graphics.Drawables.ColorDrawable(Color.Transparent) };
+        list.SetPadding(Ui.Dp(12), 0, Ui.Dp(12), Ui.Dp(8));
+        list.SetClipToPadding(false);
         list.SetSelector(Android.Resource.Color.Transparent);
         list.ItemClick += (_, e) => { Sfx.Play("select"); _adapter.Rows[e.Position].Open(); };
-        column.AddView(list, Ui.Size(Ui.Match, 0, 1));
-        _root.AddView(column, new FrameLayout.LayoutParams(Ui.Match, Ui.Match));
+        _root.AddView(new SplitLayout(this, column, list), new FrameLayout.LayoutParams(Ui.Match, Ui.Match));
         SetContentView(_root);
         Ui.FitSystemBars(_root, this);
         if (OperatingSystem.IsAndroidVersionAtLeast(33))
@@ -175,7 +176,7 @@ public class SavesActivity : Activity
         if (item.CloudName is null)
             options.Add(("Guardar en línea", () => Upload(item)));
         if (GamesFor(save).Find(z => z.Save is not null && z.Trainer == save.Trainer) is { } current)
-            options.Add(("Actualizar con lo que llevo en el juego", () => Refresh(item, current)));
+            options.Add(("Actualizar desde el juego", () => Refresh(item, current)));
         options.Add(("Cargar en el juego", () => ChooseGame(item)));
         Dialogs.Show(_root, $"{GameCatalog.Get(save.Version).Title}\n{(save.Trainer.Length == 0 ? "" : $"{save.Trainer}, {save.PlayTime} h\n")}{save.Date:d MMM yyyy, HH:mm}", [.. options]);
     }
@@ -207,8 +208,26 @@ public class SavesActivity : Activity
         Dialogs.Show(_root, "¿En qué juego la cargo?", [("Cancelar", null), .. games.Select(z => ($"{z.Title}{(z.Emulator.Length == 0 ? ", sin partida" : $", {z.Emulator}")}", (Action?)(() => AskApply(item, z))))]);
     }
 
+    /// <summary>My Boy! no deja que otra app toque sus partidas: se ofrece un emulador que sí, o su propia importación.</summary>
+    private void OfferAlternative(ShelfItem item, GameEntry game, Emulator closed)
+    {
+        var options = new List<(string, Action?)> { ("Cancelar", null), ($"Prepararla para {closed.Name}", () => Run("Preparando…", () =>
+        {
+            SaveShelf.PrepareForMyBoy(SaveShelf.Load(item), game);
+            return $"Ahora, en {closed.Name}: Settings, Misc, Import saves, Select folder. Elige la carpeta Documentos/PcPokemon/MyBoy y acepta.\n\nLo que juegues ahí no se verá en esta app.";
+        })) };
+        if (Launcher.GetOpenAlternative(game) is { } other)
+            options.Add(($"Jugarlo en {other.Name} y cargarla", () => { Launcher.Choose(game, other); AskApply(item, game); }));
+        Dialogs.Show(_root, $"{closed.Name} guarda en una carpeta que Android no deja abrir a otras apps. Por eso no puedo ver ni cambiar sus partidas.", [.. options]);
+    }
+
     private void AskApply(ShelfItem item, GameEntry game)
     {
+        if (game.Rom is not null && Launcher.GetChosen(game) is { IsClosed: true } closed)
+        {
+            OfferAlternative(item, game, closed);
+            return;
+        }
         static string Describe(string trainer, string time) => trainer.Length == 0 ? "" : $" de {trainer} con {time} h";
         var text = $"Se cargará en {game.Title} la partida{Describe(item.Save.Trainer, item.Save.PlayTime)}, del {item.Save.Date:d MMM yyyy}.";
         if (game.Save is not null)
@@ -221,7 +240,7 @@ public class SavesActivity : Activity
     {
         if (Scanner.FindTarget(game) is not { } target)
         {
-            return $"{game.Title} aún no tiene dónde guardar. Ábrelo una vez en el emulador, ciérralo y vuelve a intentarlo."
+            return $"{game.Title} aún no tiene dónde guardar. Ábrelo una vez con «Jugar», ciérralo y vuelve a intentarlo."
                 + (game.Info.Console is "GameCube" ? " En GameCube hay que guardar una vez dentro del juego." : "")
                 + "\n\nSi el emulador guarda en una carpeta protegida, conéctala desde la biblioteca.";
         }

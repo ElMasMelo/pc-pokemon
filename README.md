@@ -29,7 +29,8 @@ La biblioteca se abre con los últimos juegos encontrados y solo revisa sus carp
 | Consola | Emulador probado | Partidas |
 | --- | --- | --- |
 | GB, GBC | RetroArch (Gambatte) | automático |
-| GBA | My Boy! | automático |
+| GBA | RetroArch (mGBA) | automático |
+| GBA | My Boy! | no se pueden leer: Android cierra su carpeta a otras apps. Solo se le pueden preparar partidas para importar |
 | DS | melonDS | automático |
 | 3DS | Citra | automático |
 | N64 | M64Plus FZ | poner sus datos en una carpeta externa |
@@ -44,7 +45,7 @@ En «Partidas guardadas», pulsa «Importar archivo». Por cable, también puede
 
 | Consola | Archivo del PC |
 | --- | --- |
-| GB, GBC, GBA | `.sav` o `.srm` |
+| GB, GBC, GBA | `.sav` o `.srm`, también con los datos de reloj que añade VisualBoyAdvance |
 | DS | `.sav` de melonDS o `.dsv` de DeSmuME |
 | 3DS | `main`, de la carpeta de datos guardados del juego |
 | N64 | `.fla`, `.sra` o el `.srm` de RetroArch |

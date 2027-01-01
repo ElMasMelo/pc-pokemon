@@ -60,6 +60,18 @@ public static class Ui
         return view;
     }
 
+    public static bool IsWide(Context context) => context.Resources!.Configuration!.Orientation == Android.Content.Res.Orientation.Landscape;
+
+    /// <summary>Botón de una fila de alto fijo: si no cabe, la letra se reduce en vez de partirse.</summary>
+    public static Button Tool(Context context, string text, Color fill, Color color, Action click)
+    {
+        var view = Button(context, text, fill, color, click);
+        view.SetPadding(Dp(8), 0, Dp(8), 0);
+        view.SetMaxLines(1);
+        view.SetAutoSizeTextTypeUniformWithConfiguration(12, 17, 1, (int)Android.Util.ComplexUnitType.Sp);
+        return view;
+    }
+
     public static ImageButton Icon(Context context, int drawable, string label, Action click)
     {
         var view = new ImageButton(context) { ContentDescription = label, TooltipText = label };
@@ -196,6 +208,38 @@ public sealed class CaseDrawable(Casing theme) : Drawable
     public override int Opacity => (int)Format.Opaque;
 }
 
+/// <summary>Cabecera arriba y lista debajo; en horizontal, la cabecera pasa a la izquierda y la lista usa todo el alto.</summary>
+public sealed class SplitLayout : LinearLayout
+{
+    private readonly ScrollView _side;
+    private readonly View _main;
+    private readonly Action<bool>? _turned;
+
+    /// <param name="turned">Se llama al colocarse, con true en horizontal.</param>
+    public SplitLayout(Context context, View side, View main, Action<bool>? turned = null) : base(context)
+    {
+        (_side, _main, _turned) = (new ScrollView(context) { VerticalScrollBarEnabled = false }, main, turned);
+        _side.AddView(side);
+        AddView(_side);
+        AddView(main);
+        Place(Ui.IsWide(context));
+    }
+
+    protected override void OnConfigurationChanged(Android.Content.Res.Configuration? config)
+    {
+        base.OnConfigurationChanged(config);
+        Place(Ui.IsWide(Context!));
+    }
+
+    private void Place(bool wide)
+    {
+        Orientation = wide ? Orientation.Horizontal : Orientation.Vertical;
+        _side.LayoutParameters = wide ? Ui.Size(Ui.Dp(320), Ui.Match) : Ui.Size(Ui.Match, Ui.Wrap);
+        _main.LayoutParameters = wide ? Ui.Size(0, Ui.Match, 1) : Ui.Size(Ui.Match, 0, 1);
+        _turned?.Invoke(wide);
+    }
+}
+
 /// <summary>Capa con el cuadro de mensaje abajo y las respuestas, igual que en el juego.</summary>
 public static class Dialogs
 {
@@ -209,28 +253,50 @@ public static class Dialogs
         var scroll = new ScrollView(context);
         scroll.AddView(content);
         panel.AddView(scroll, new LinearLayout.LayoutParams(Ui.Match, Ui.Wrap, 1));
-        bool stacked = options.Length > 2; // tres respuestas no caben en una fila
-        var row = new LinearLayout(context) { Orientation = stacked ? Orientation.Vertical : Orientation.Horizontal };
-        row.SetGravity(GravityFlags.End);
-        foreach (var (text, action) in stacked ? options.AsEnumerable().Reverse() : options)
+        var buttons = new LinearLayout(context) { Orientation = Orientation.Vertical };
+        void Fill(bool wide)
         {
-            bool main = action is not null;
-            var button = Ui.Button(context, text, main ? Casing.App.Case : Ui.Paper, main ? Color.White : Ui.Ink, () => { Close(root); action?.Invoke(); });
-            var p = Ui.Size(stacked ? Ui.Match : Ui.Wrap, Ui.Dp(48));
-            p.SetMargins(stacked ? 0 : Ui.Dp(10), Ui.Dp(stacked ? 8 : 12), 0, 0);
-            row.AddView(button, p);
+            buttons.RemoveAllViews();
+            bool stacked = options.Length > 2; // tres respuestas no caben en una fila
+            foreach (var group in (stacked ? options.AsEnumerable().Reverse() : options).Chunk(!stacked ? 2 : wide ? 3 : 1))
+            {
+                var row = new LinearLayout(context) { Orientation = Orientation.Horizontal, BaselineAligned = false };
+                row.SetGravity(GravityFlags.End);
+                foreach (var (text, action) in group)
+                {
+                    bool main = action is not null;
+                    var make = wide ? (Func<Context, string, Color, Color, Action, Button>)Ui.Tool : Ui.Button;
+                    var button = make(context, text, main ? Casing.App.Case : Ui.Paper, main ? Color.White : Ui.Ink, () => { Close(root); action?.Invoke(); });
+                    var p = stacked ? Ui.Size(0, Ui.Dp(48), 1) : Ui.Size(Ui.Wrap, Ui.Dp(48));
+                    p.SetMargins(row.ChildCount == 0 && stacked ? 0 : Ui.Dp(10), Ui.Dp(stacked ? 8 : 12), 0, 0);
+                    if (!stacked && wide)
+                        button.SetMinWidth(Ui.Dp(120));
+                    row.AddView(button, p);
+                }
+                buttons.AddView(row, Ui.Size(Ui.Match, Ui.Wrap));
+            }
         }
-        panel.AddView(row, Ui.Size(Ui.Match, Ui.Wrap));
-        var position = new FrameLayout.LayoutParams(Math.Min(root.Width - Ui.Dp(16), Ui.Dp(560)), Ui.Wrap, GravityFlags.Bottom | GravityFlags.CenterHorizontal) { BottomMargin = Ui.Dp(8), TopMargin = Ui.Dp(8) };
+        bool isWide = Ui.IsWide(context);
+        int GetWidth(int available) => Math.Min(available - Ui.Dp(16), Ui.Dp(isWide && options.Length > 2 ? 760 : 560));
+        Fill(isWide);
+        panel.AddView(buttons, Ui.Size(Ui.Match, Ui.Wrap));
+        var position = new FrameLayout.LayoutParams(GetWidth(root.Width), Ui.Wrap, GravityFlags.Bottom | GravityFlags.CenterHorizontal) { BottomMargin = Ui.Dp(8), TopMargin = Ui.Dp(8) };
         scrim.AddView(panel, position);
         // Al girar el teléfono cambia el ancho disponible.
         scrim.LayoutChange += (_, e) =>
         {
-            int width = Math.Min(e.Right - e.Left - Ui.Dp(16), Ui.Dp(560));
-            if (width == position.Width)
+            bool turned = isWide != Ui.IsWide(context);
+            isWide = Ui.IsWide(context);
+            int width = GetWidth(e.Right - e.Left);
+            if (width == position.Width && !turned)
                 return;
             position.Width = width;
-            scrim.Post(panel.RequestLayout);
+            scrim.Post(() =>
+            {
+                if (turned)
+                    Fill(isWide);
+                panel.RequestLayout();
+            });
         };
         scrim.Tag = "dialog";
         scrim.Click += (_, _) => { if (options.Length < 2) Close(root); };

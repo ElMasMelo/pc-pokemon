@@ -35,7 +35,7 @@ public static class Scanner
     /// <param name="Access">Permisos con los que se hizo la búsqueda: si cambian, hay sitios nuevos donde mirar.</param>
     private sealed record Index(string Access, List<Item> Items);
 
-    private static readonly string IndexPath = Path.Combine(Application.Context.FilesDir!.AbsolutePath, "biblioteca-v2.json");
+    private static readonly string IndexPath = Path.Combine(Application.Context.FilesDir!.AbsolutePath, "biblioteca-v3.json");
     private static readonly HashSet<string> SaveExtensions = new(StringComparer.OrdinalIgnoreCase) { ".sav", ".srm", ".dsv", ".fla", ".sra", ".flash", ".gci", ".raw", ".gcs" };
     private static readonly HashSet<string> SaveNames = new(StringComparer.OrdinalIgnoreCase) { "main", "savedata.bin", "pbrsavedata" };
 
@@ -102,8 +102,11 @@ public static class Scanner
             || (SaveExtensions.Contains(Path.GetExtension(file.Name)) && BaseName(file.Name).Equals(BaseName(rom.Name), StringComparison.OrdinalIgnoreCase));
         if (FileWalker.ListSiblings(rom).Concat(WalkAll(token)).FirstOrDefault(IsTarget) is { } found)
             return found;
+        var chosen = Launcher.GetChosen(game);
+        if (chosen is not null && Launcher.GetRetroArchSave(game, chosen) is { } path)
+            return new(path, Path.GetFileName(path), 0, 0, null);
         // melonDS la busca junto a la ROM; los demás usan carpetas que dependen de sus ajustes.
-        return rom.Document is null && Launcher.GetChosen(game)?.Name.StartsWith("melon", StringComparison.Ordinal) == true
+        return rom.Document is null && chosen?.Name.StartsWith("melon", StringComparison.Ordinal) == true
             ? new(Path.ChangeExtension(rom.Path, ".sav"), Path.ChangeExtension(rom.Name, ".sav"), 0, 0, null) : null;
     }
 
@@ -166,7 +169,7 @@ public static class Scanner
                 return none;
             var version = GameCatalog.Get(sav).Version;
             var time = sav is SAV_STADIUM or SAV1StadiumJ or SAV3RSBox ? "" : $"{sav.PlayedHours}:{sav.PlayedMinutes:00}";
-            return none with { Version = version, Trainer = sav is SAV_STADIUM or SAV3RSBox ? "" : sav.OT, PlayTime = time, Problem = sav.ChecksumsValid ? null : "La partida está dañada. Solo se puede ver." };
+            return none with { Version = version, Trainer = sav is SAV_STADIUM or SAV3RSBox ? "" : sav.OT, PlayTime = time, Problem = SaveBytes.IsIntact(sav) ? null : "La partida está dañada. Solo se puede ver." };
         }
         catch (Exception) { return none; } // archivo ilegible o de otro juego con el mismo tamaño
     }
